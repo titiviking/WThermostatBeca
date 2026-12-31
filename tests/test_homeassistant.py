@@ -98,7 +98,7 @@ class HomeAssistantTests(unittest.TestCase):
                     self.assertTrue(topic.endswith("/tele/mcu"))
                     self.assertIn(payload, ("Online", "Offline"))
                     continue
-                self.assertRegex(topic, r"^homeassistant/(climate|sensor|switch|binary_sensor)/[a-zA-Z0-9_-]+/config$")
+                self.assertRegex(topic, r"^homeassistant/(climate|sensor|switch|binary_sensor|number)/[a-zA-Z0-9_-]+/config$")
                 if case == 29 or (topic.endswith("_floorsensor/config") and
                                   (case >= 12 or not (case // 2) % 2)):
                     self.assertEqual("", payload)
@@ -121,6 +121,16 @@ class HomeAssistantTests(unittest.TestCase):
                     self.assertNotIn("none", value["pr_modes"])
                     if "fan_mode_cmd_t" in value:
                         self.assertEqual(["auto", "low", "medium", "high"], value["fan_modes"])
+                elif "/number/" in topic:
+                    self.assertTrue(topic.endswith("_temperature_offset/config"))
+                    prop = "things/thermostat/properties"
+                    self.assertEqual((f"~/cmnd/{prop}/temperatureOffset", f"~/stat/{prop}"), (value["cmd_t"], value["stat_t"]))
+                    # Scenarios step through the three panel precisions, four at a time.
+                    step = [0.1, 0.5, 1.0][case // 4 % 3] if case < 24 else 1.0
+                    self.assertEqual((-5, 5, step), (value["min"], value["max"], value["step"]))
+                    self.assertEqual(("config", "°C"), (value["entity_category"], value["unit_of_measurement"]))
+                    self.assertEqual("all", value["avty_mode"])
+                    self.assertFalse(value.get("retain", False))
                 elif "/switch/" in topic:
                     resume = topic.endswith("_resume_schedule/config")
                     prop = "switchBackToAuto" if resume else "locked"
@@ -146,7 +156,7 @@ class HomeAssistantTests(unittest.TestCase):
                     self.assertEqual("~/stat/things/network/properties", value["stat_t"])
         for case in range(24):
             group = [r for r in records if r[0] == case]
-            self.assertEqual(11, len(group))
+            self.assertEqual(12, len(group))
             self.assertEqual("Online" if case % 2 else "Offline", group[0][3])
 
     def test_reconnect_birth_retry_and_deferred_state(self):

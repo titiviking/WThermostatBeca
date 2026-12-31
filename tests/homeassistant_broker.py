@@ -33,7 +33,7 @@ MCU = BASE + "/tele/mcu"
 BIRTH = ("homeassistant/status", "online", False)
 DIAGNOSTICS = {"mcu", "reset_reason", "free_heap"}
 CONTROL = {"temperature": 21, "targetTemperature": 22, "mode": "heat", "action": "heating",
-           "preset": "none", "locked": False, "switchBackToAuto": False}
+           "preset": "none", "locked": False, "switchBackToAuto": False, "temperatureOffset": 0}
 NET = {"rssi": -46, "ip": "192.0.2.1", "resetReason": "Software/System restart", "freeHeap": 20048}
 
 
@@ -99,11 +99,11 @@ async def commands(hass, broker, entries, fan_coil, step):
     expected = []
     start = len(broker.observed)
 
-    async def command(entity, service, field, value, **arguments):
+    async def command(entity, service, field, payload, **arguments):
         entity_id = entries()[entity].entity_id
         await hass.services.async_call(entity_id.split(".")[0], service,
                                        {"entity_id": entity_id, **arguments}, blocking=True)
-        expected.append((field, value, False))
+        expected.append((field, payload, False))
 
     temperature = 20 if step == 1 else 20.5
     await command("climate", "set_temperature", "targetTemperature", temperature, temperature=temperature)
@@ -119,8 +119,10 @@ async def commands(hass, broker, entries, fan_coil, step):
         await command(switch, "turn_on", field, "true")
         await command(switch, "turn_off", field, "false")
 
+    await command("temperature_offset", "set_value", "temperatureOffset", -1, value=-1)
+
     def observed():
-        return [(field, float(value) if field == "targetTemperature" else value, retained)
+        return [(field, float(value) if field in ("targetTemperature", "temperatureOffset") else value, retained)
                 for field, value, retained in broker.observed[start:] if "/" not in field]
 
     await eventually(lambda: len(observed()) >= len(expected))
@@ -164,6 +166,7 @@ async def verify(hass, entry, broker, cases, panel):
                 and attrs.get("hvac_action") == snapshot["action"]
                 and attrs.get("preset_mode") == snapshot["preset"]
                 and attrs.get("fan_mode") == snapshot.get("fanMode")
+                and float(summary()["temperature_offset"]) == snapshot["temperatureOffset"]
                 and summary()["keypad_lock"] == ("on" if snapshot["locked"] else "off")
                 and summary()["resume_schedule"] == ("on" if snapshot["switchBackToAuto"] else "off"))
 
@@ -189,7 +192,7 @@ async def verify(hass, entry, broker, cases, panel):
         assert ids() == original
         assert {k for k, e in entries().items() if e.disabled_by and not state(k)} == DIAGNOSTICS
         if not online:
-            await eventually(lambda floor=floor: list(summary().values()).count("unavailable") == 4 + floor)
+            await eventually(lambda floor=floor: list(summary().values()).count("unavailable") == 5 + floor)
             assert summary()["ip"] == NET["ip"]
             await broker.publish({MCU: "Online"})
         await broker.publish({THERMOSTAT: ctrl})
@@ -209,7 +212,8 @@ async def verify(hass, entry, broker, cases, panel):
         result = await asyncio.to_thread(transact, panel, case, captured)
         assert all(result[0][1].get(key) == value for key, value in ctrl.items())
         for (field, payload), (points, snapshot) in zip(captured, result[1:], strict=True):
-            requested = json.loads(payload) if field in ("locked", "switchBackToAuto", "targetTemperature") else payload
+            requested = json.loads(payload) if field in ("locked", "switchBackToAuto", "targetTemperature",
+                                                          "temperatureOffset") else payload
             assert snapshot[field] == requested, (case, field, requested, points, snapshot)
             await broker.publish({THERMOSTAT: snapshot})
             try:
@@ -249,7 +253,7 @@ async def verify(hass, entry, broker, cases, panel):
     assert summary()["mcu"] == "on" and int(summary()["free_heap"]) == NET["freeHeap"]
     assert summary()["reset_reason"] == NET["resetReason"]
     await broker.publish({MCU: "Offline"})
-    await eventually(lambda: summary()["mcu"] == "off" and list(summary().values()).count("unavailable") == 4)
+    await eventually(lambda: summary()["mcu"] == "off" and list(summary().values()).count("unavailable") == 5)
     await broker.publish({LWT: "Offline"})
     await eventually(lambda: set(summary().values()) == {"unavailable"})
     await broker.publish({LWT: "Online", MCU: "Online"})

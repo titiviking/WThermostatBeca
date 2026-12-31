@@ -19,10 +19,10 @@ The [build workflow](../.github/workflows/build.yml) runs the full 32-bit suite 
 
 | Area | Tests |
 | --- | --- |
-| MCU startup, UART and control | `test_mcu_*`, `test_firmware_loop.py`, `test_temperature_commands.py`, `test_resync.py` |
+| MCU startup, UART and control | `test_mcu_*`, `test_firmware_loop.py`, `test_temperature_commands.py`, `test_calibration.py`, `test_resync.py` |
 | Clock and schedules | `test_clock.py`, `test_documented_timezones.py`, `test_schedules.py` |
 | Properties, parsing and serialization | `test_properties.py`, `test_parsers.py`, `test_json_output.py`, `test_runtime_contracts.py` |
-| Storage, power loss and migration | `test_resilience.py`, `test_settings_failures.py`, `test_storage_layout.py`, `test_network_strings.py` |
+| Storage, power loss and migration | `test_resilience.py`, `test_settings_failures.py`, `test_storage_layout.py`, `test_network_strings.py`, `test_legacy_layout.py` |
 | Wi-Fi and recovery | `test_wifi_bssid.py`, `test_bssid_runtime.py`, `test_network_recovery.py` |
 | MQTT and discovery | `test_mqtt_delivery.py`, `test_homeassistant.py` |
 | HTTP, authentication and UI | `test_http_requests.py`, `test_digest_auth.py`, `test_optional_auth.py`, `test_web*`, `test_page_response.py`, `test_html_reserve.py` |
@@ -52,7 +52,7 @@ build_output/ha-test/bin/python tests/homeassistant_schema.py
 build_output/ha-test/bin/python tests/homeassistant_broker.py
 ```
 
-The schema suite checks 276 non-empty retained configurations against Home Assistant 2026.12.2, including climate, sensor, binary sensor and switch schemas, discovery topics, availability and rendered templates. Unknown fields also fail the test.
+The schema suite checks 306 non-empty retained configurations against Home Assistant 2026.12.2, including climate, number, sensor, binary sensor and switch schemas, discovery topics, availability and rendered templates. Unknown fields also fail the test.
 
 The integration suite creates a temporary Home Assistant instance and a private, non-persistent broker on loopback. It covers BHT and BAC, three temperature scales, both floor settings and both initial MCU availability states. Commands issued via Home Assistant pass through the native firmware harness. It also checks opt-in diagnostics, removal, registry identity and state recovery after a broker restart. Cached values can appear before the firmware republishes state. The test waits for distinct fresh values.
 

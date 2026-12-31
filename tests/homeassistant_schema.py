@@ -7,7 +7,7 @@ import json
 import tempfile
 import unittest
 import probatio
-from homeassistant.components.mqtt import binary_sensor, climate, discovery, sensor, switch
+from homeassistant.components.mqtt import binary_sensor, climate, discovery, number, sensor, switch
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.template import Template
 from test_homeassistant import discovery_records
@@ -39,7 +39,7 @@ class OfficialSchemaTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(discovery.TOPIC_MATCHER.fullmatch(topic.removeprefix("homeassistant/")))
                 config = normalized(payload)
                 schema = {"binary_sensor": binary_sensor, "climate": climate,
-                          "sensor": sensor, "switch": switch}[component].DISCOVERY_SCHEMA
+                          "number": number, "sensor": sensor, "switch": switch}[component].DISCOVERY_SCHEMA
                 validated = schema(deepcopy(config))
                 # HA ignores unknown discovery keys: catch typos rather than accept that fallback.
                 self.assertFalse(set(config) - set(validated))
@@ -51,7 +51,7 @@ class OfficialSchemaTests(unittest.IsolatedAsyncioTestCase):
                                       (base + "/tele/mcu", "Online", "Offline")],
                                      [(item["topic"], item["payload_available"], item["payload_not_available"])
                                       for item in validated["availability"]])
-                state = {"temperature": 21.5, "floorTemperature": 22.5, "targetTemperature": 23.5,
+                state = {"temperature": 21.5, "floorTemperature": 22.5, "targetTemperature": 23.5, "temperatureOffset": -1.5,
                          "mode": "heat", "action": "heating", "preset": "none", "fanMode": "low",
                          "rssi": -62, "ip": "192.0.2.1", "resetReason": "Software/System restart", "freeHeap": 20048}
                 for key, value in validated.items():
@@ -67,7 +67,7 @@ class OfficialSchemaTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(str(state[property_name]),
                                          value.async_render_with_possible_json_value(json.dumps(state)))
                 checked += 1
-        self.assertEqual(276, checked)
+        self.assertEqual(306, checked)
 
     async def test_bad_configs_are_rejected(self):
         payload = next(payload for _, topic, _, payload in discovery_records() if "/climate/" in topic)
