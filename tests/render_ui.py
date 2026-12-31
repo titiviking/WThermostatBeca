@@ -195,8 +195,12 @@ struct Beca{
     const char*getId(){return "thermostat";}
     bool isMcuInitialized(){return true;}bool receivedSchedules(){return schedulesReady;}
     int getThermostatModel(){return model;}double getTemperatureFactor(){return factor;}
+ int calibrationSteps=0;double panelToUser(int32_t r){return WCalibration::toUser(r,calibrationSteps,getTemperatureFactor());}
+ int32_t userToPanel(double d){return WCalibration::toPanel(d,calibrationSteps,getTemperatureFactor());}
+ double minimumTarget(){return getThermostatModel()==1?10:5;}int32_t lowestPanelTarget(){return int32_t(minimumTarget()*getTemperatureFactor());}
+ int32_t highestPanelTarget(){return int32_t(fmin(35*getTemperatureFactor(),255));}int32_t highestManualPanelTarget(){return int32_t(35*getTemperatureFactor());}
     bool isSupportingHeatingRelay(){return !systemMode;}bool isSupportingCoolingRelay(){return false;}
-    int currentSchedulePeriod=6;byte schedules[54]{};byte getSchedulesDayOffset(){return 0;}
+    Value*temperatureOffset=nullptr;int currentSchedulePeriod=6;byte schedules[54]{};byte getSchedulesDayOffset(){return 0;}
     String getValueOrEmpty(AsyncWebServerRequest*,const char*key) {
         if(!strcmp(key,"w4t"))return "19.5";
         if(!strcmp(key,"w5h"))return "18:00";

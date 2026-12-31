@@ -108,6 +108,10 @@ struct Probe{
     unsigned char receivedCommand[1024];double targetTemperatureManualMode=35;float factor=10;
     int getThermostatModel(){return 0;}
     float getTemperatureFactor(){return factor;}
+ int calibrationSteps=0;double panelToUser(int32_t r){return WCalibration::toUser(r,calibrationSteps,getTemperatureFactor());}
+ int32_t userToPanel(double d){return WCalibration::toPanel(d,calibrationSteps,getTemperatureFactor());}
+ double minimumTarget(){return getThermostatModel()==1?10:5;}int32_t lowestPanelTarget(){return int32_t(minimumTarget()*getTemperatureFactor());}
+ int32_t highestPanelTarget(){return int32_t(fmin(35*getTemperatureFactor(),255));}int32_t highestManualPanelTarget(){return int32_t(35*getTemperatureFactor());}
     WProperty offset{"offset","",BYTE};WProperty*schedulesDayOffset=&offset;
     void updateTargetTemperature(){}void updateModeAndAction(){}
 """
@@ -288,7 +292,11 @@ struct Probe{
  void updateTargetTemperature(){}void updateModeAndAction(){}void updateCurrentSchedulePeriod(){}void holdFromScheduler(){}
  void startMcuInitialize(){mcuInitialized=false;mcuInitializeState=1;}void sendActualTimeToBeca(bool){++commands;}
  void commandCharsToSerial(int,const unsigned char*){++commands;}
- double factor=2;double getTemperatureFactor(){return factor;}byte getThermostatModel(){return model.getByte();}
+ double factor=2;double getTemperatureFactor(){return factor;}
+ int calibrationSteps=0;double panelToUser(int32_t r){return WCalibration::toUser(r,calibrationSteps,getTemperatureFactor());}
+ int32_t userToPanel(double d){return WCalibration::toPanel(d,calibrationSteps,getTemperatureFactor());}
+ double minimumTarget(){return getThermostatModel()==1?10:5;}int32_t lowestPanelTarget(){return int32_t(minimumTarget()*getTemperatureFactor());}
+ int32_t highestPanelTarget(){return int32_t(fmin(35*getTemperatureFactor(),255));}int32_t highestManualPanelTarget(){return int32_t(35*getTemperatureFactor());}byte getThermostatModel(){return model.getByte();}
  void frame(byte type,byte dp,byte value){
   commandLength=type==7?5:1;receivedCommand[0]=0x55;receivedCommand[1]=0xaa;receivedCommand[2]=1;
   receivedCommand[3]=type;receivedCommand[4]=0;receivedCommand[5]=commandLength;receivedCommand[6]=dp;

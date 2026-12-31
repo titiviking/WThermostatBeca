@@ -182,7 +182,7 @@ async def verify(hass, entry, broker, cases, panel):
         assert frames[MCU] == ("Online" if online else "Offline")
         await broker.publish(frames)
         await broker.publish({LWT: "Online", NETWORK: NET})
-        await eventually(lambda floor=floor: len(entries()) == 9 + floor and
+        await eventually(lambda floor=floor: len(entries()) == 10 + floor and
                          len(set(e.device_id for e in entries().values())) == 1)
         if original is None:
             original = ids()
@@ -243,7 +243,7 @@ async def verify(hass, entry, broker, cases, panel):
         registry.async_update_entity(entries()[key].entity_id, disabled_by=None)
     await broker.publish({THERMOSTAT: ctrl})
     await hass.config_entries.async_reload(entry.entry_id)
-    await eventually(lambda: mqtt.is_connected(hass) and len(entries()) == 9 and
+    await eventually(lambda: mqtt.is_connected(hass) and len(entries()) == 10 and
                      all(v not in ("disabled", "unavailable", "missing", "unknown") for v in summary().values()), 20)
     assert devices.async_get(device_id).sw_version == current and ids() == original
     assert summary()["mcu"] == "on" and int(summary()["free_heap"]) == NET["freeHeap"]
@@ -275,7 +275,7 @@ async def verify(hass, entry, broker, cases, panel):
                      and summary()["free_heap"] == "20336" and summary()["mcu"] == "on")
     assert ids() == original
     await broker.publish({t: "" for t in frames if t.endswith(tuple(f"_{k}/config" for k in DIAGNOSTICS))})
-    await eventually(lambda: len(entries()) == 6)
+    await eventually(lambda: len(entries()) == 7)
     assert ids() == {k: v for k, v in original.items() if k not in DIAGNOSTICS}
     print("PASS broker restart without persistence, birth, fresh state and removal with stable IDs")
 

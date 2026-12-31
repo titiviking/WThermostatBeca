@@ -9,13 +9,14 @@
 #include "../lib/WAdapter/WAdapter/WDevice.h"
 #include "../lib/WAdapter/WAdapter/WHeatingCoolingProperty.h"
 #include "../lib/WAdapter/WAdapter/WPage.h"
+#include "WCalibration.h"
 #include "WClock.h"
 #include "WMcuWrites.h"
 #include "WPanelReports.h"
 #include "WSchedule.h"
 
 const static char HTTP_CONFIG_SCHTAB_HEAD[]         PROGMEM = R"=====(
-	<input type="hidden" name="baseline" value="%s"><div class="schedules" data-day="%d" data-minute="%d" data-offset="%u" data-min="%u" data-max="%s">
+	<input type="hidden" name="baseline" value="%s"><div class="schedules" data-day="%d" data-minute="%d" data-offset="%u" data-min="%s" data-max="%s">
 )=====";
 const static char HTTP_CONFIG_SCHTAB_TD[]         PROGMEM = R"=====(
 	<label>Time<input type="time" name="%c%ch" value="%s" required></label>
@@ -91,6 +92,15 @@ static const char DISCOVERY_SWITCH[] PROGMEM = R"=====("cmd_t":"~/cmnd/things/th
 "stat_t":"~/stat/things/thermostat/properties",
 "val_tpl":"{{value_json.%s | lower}}",
 "pl_on":"true","pl_off":"false"
+})=====";
+// The offset can only move by whole panel steps.
+static const char DISCOVERY_CALIBRATION[] PROGMEM = R"=====("entity_category":"config",
+"icon":"mdi:thermometer-check",
+"cmd_t":"~/cmnd/things/thermostat/properties/temperatureOffset",
+"stat_t":"~/stat/things/thermostat/properties",
+"val_tpl":"{{value_json.temperatureOffset}}",
+"min":-5,"max":5,"step":%s,"mode":"box",
+"unit_of_measurement":"°C"
 })=====";
 static const char DISCOVERY_SENSOR[] PROGMEM = R"=====("device_class":"temperature",
 "state_class":"measurement",
@@ -187,6 +197,8 @@ const char* PROP_BECARES1 PROGMEM = "becares1";
 const char* PROP_BECARES5 PROGMEM = "becares5";
 static constexpr char PROP_SWITCHBACKTOAUTO[] = "switchBackToAuto";
 const char* TITL_SWITCHBACKTOAUTO PROGMEM = "switch Back from Manual to Auto at next Schedule";
+static constexpr char PROP_TEMPERATUREOFFSET[] = "temperatureOffset";
+const char* TITL_TEMPERATUREOFFSET PROGMEM = "Temperature offset";
 const char* PROP_ACTUALTEMPERATURE PROGMEM = "temperature";
 const char* TITL_ACTUALTEMPERATURE PROGMEM = "Actual";
 const char* PROP_TARGETTEMPERATURE PROGMEM = "targetTemperature";
@@ -226,6 +238,8 @@ const char* ATTYPE_ACTION PROGMEM = "ThermostatActionProperty";
 
 const char* ID_PAGE_SCHEDULE PROGMEM = "schedules";
 const char* TITLE_PAGE_SCHEDULE PROGMEM = "Configure Schedules";
+const char* ID_PAGE_CALIBRATION PROGMEM = "calibration";
+const char* TITLE_PAGE_CALIBRATION PROGMEM = "Temperature calibration";
 const char* ID_PAGE_REINIT PROGMEM = "reinit";
 const char* TITLE_PAGE_REINIT PROGMEM = "Resync thermostat";
 
@@ -301,7 +315,8 @@ public:
 
 
 		// Preserve all eight legacy bytes without allocating a property per byte.
-		network->getSettings()->setUnsignedLong(PROP_BECARES1, UINT32_MAX);
+		// The first word holds the calibration. Its place and size are unchanged.
+		this->storedCalibration = network->getSettings()->setUnsignedLong(PROP_BECARES1, UINT32_MAX);
 		network->getSettings()->setUnsignedLong(PROP_BECARES5, UINT32_MAX);
 		
 
@@ -317,6 +332,7 @@ public:
         // These boot options never change during a session. Neither needs
         // a property, a callback list or an entry in the public data model.
         configureSensors(becaBits1->getByte());
+        calibrationSteps = WCalibration::decode(storedCalibration->getUnsignedLong(), getTemperatureFactor());
 
     	this->actualTemperature = new WTemperatureProperty(PROP_ACTUALTEMPERATURE, TITL_ACTUALTEMPERATURE);
     	this->actualTemperature->setReadOnly(true);
@@ -336,6 +352,14 @@ public:
 		this->targetTemperature->setMqttSendChangedValues(true);
     	this->addProperty(targetTemperature);
 
+        temperatureOffset = new WTargetTemperatureProperty(PROP_TEMPERATUREOFFSET, TITL_TEMPERATUREOFFSET, -5, 5);
+        temperatureOffset->setAtType(nullptr);
+        temperatureOffset->setMultipleOf(getTemperaturePrecision());
+        temperatureOffset->setDouble(panelToUser(0));
+        temperatureOffset->setVisibility(ALL);
+        temperatureOffset->setMqttSendChangedValues(true);
+        temperatureOffset->setOnChange([this](WProperty* p) { changeCalibration(p->getDouble()); });
+        addProperty(temperatureOffset);
 
     	this->deviceOn = new WOnOffProperty(PROP_DEVICEON, TITL_DEVICEON);
     	this->deviceOn->setOnChange(std::bind(&WBecaDevice::deviceOnToMcu, this, std::placeholders::_1));
@@ -492,13 +516,15 @@ public:
 			if (!receivedSchedules()) { page->print(F("Schedules are not available yet; waiting for the controller.")); return; }
 			page->format(HTTP_CONFIG_PAGE_BEGIN, ((String)getId()+"_"+schedulePage->getId()).c_str(), this->network->getCsrfToken());
 			const bool timed = this->wClock->isValidTime();
-            char baseline[2 * (sizeof schedules + 3) + 1];
+            char baseline[2 * (sizeof schedules + 4) + 1];
             scheduleBaseline(baseline);
-            char step[6], maximum[6];
-            const double factor = getTemperatureFactor();
-            dtostrf(1.0 / factor, 0, 1, step);
-            dtostrf(factor > 255.0 / 35.0 ? 255.0 / factor : 35.0, 0, 1, maximum);
-            const unsigned minimum = getThermostatModel() == MODEL_BAC_002_ALW ? 10U : 5U;
+            char step[6], minimum[6], maximum[6];
+            dtostrf(getTemperaturePrecision(), 0, 1, step);
+            // A target must suit both the user's scale and the panel's own.
+            const double lowest = fmax(minimumTarget(), panelToUser(lowestPanelTarget()));
+            const double highest = fmin(35.0, panelToUser(highestPanelTarget()));
+            dtostrf(lowest, 0, lowest == floor(lowest) ? 0 : 1, minimum);
+            dtostrf(highest, 0, 1, maximum);
             page->format(HTTP_CONFIG_SCHTAB_HEAD, baseline,
                 timed ? (this->wClock->getWeekDay() + getSchedulesDayOffset()) % 7 : -1,
                 timed ? this->wClock->getHours() * 60 + this->wClock->getMinutes() : -1,
@@ -516,10 +542,10 @@ public:
                     const byte raw = schedules[getSchedulesStartAddress(keyT) + 2];
                     // The panel may have wider installer limits. Its original
                     // value must not block saving a different period without JS.
-                    const bool low = raw < minimum * factor, high = raw > 35 * factor;
+                    const bool low = panelToUser(raw) < lowest, high = panelToUser(raw) > highest;
                     panelLimits |= low || high;
                     page->format(HTTP_CONFIG_SCHTAB_TD, *day, *period, getSchedulesValue(keyH).c_str(),
-                                 *day, *period, low ? target.c_str() : (minimum == 10 ? "10" : "5"),
+                                 *day, *period, low ? target.c_str() : minimum,
                                  high ? target.c_str() : maximum, step, target.c_str());
 					page->print(F("</fieldset>"));
 				}
@@ -527,7 +553,7 @@ public:
 			}
 			page->format(HTTP_CONFIG_SCHTAB_FOOT, VERSION);
             if (panelLimits)
-                page->format(PSTR("<p>Some panel targets are outside the remote range. Keep them or choose %u–%s &deg;C.</p>"), minimum, maximum);
+                page->format(PSTR("<p>Some panel targets are outside the remote range. Keep them or choose %s–%s &deg;C.</p>"), minimum, maximum);
 			page->format(HTTP_CONFIG_SAVE_BUTTON);
 			page->format(HTTP_HOME_BUTTON);
 
@@ -538,7 +564,7 @@ public:
                 page->print(F("Schedules are not available yet; no changes saved."));
                 return;
             }
-            char baseline[2 * (sizeof schedules + 3) + 1];
+            char baseline[2 * (sizeof schedules + 4) + 1];
             scheduleBaseline(baseline);
             if (getValueOrEmpty(request, "baseline") != baseline) {
                 this->network->setPageStatus(page, 409);
@@ -572,6 +598,32 @@ public:
 			}
 		});
 		this->addPage(schedulePage);
+
+		// Page: temperature calibration. Applied at once, without a reboot.
+        WPage* calibrationPage = new WPage(ID_PAGE_CALIBRATION, TITLE_PAGE_CALIBRATION);
+        calibrationPage->setPrintPage([this](AsyncWebServerRequest*, WCheckedPrint* page) {
+            char value[8], step[6];
+            dtostrf(panelToUser(0), 0, 1, value);
+            dtostrf(getTemperaturePrecision(), 0, 1, step);
+            page->print(F("<p>Added to the measured room temperature. Use a negative value if the thermostat reads too high. "
+                          "The manual target and the weekly schedule keep their values and are sent to the panel corrected. "
+                          "The panel's own display stays uncorrected.</p>"));
+            page->format(PSTR("<form action='/save_thermostat_calibration' method='post'><input type='hidden' name='csrf' value='%s'>"
+                              "<label>Offset (&deg;C)<input type='number' name='offset' min='-5' max='5' step='%s' value='%s' required></label>"
+                              "<button type='submit'>Save calibration</button></form>"),
+                         this->network->getCsrfToken(), step, value);
+            page->format(HTTP_HOME_BUTTON);
+        });
+        calibrationPage->setSubmittedPage([this](AsyncWebServerRequest* request, WCheckedPrint* page) {
+            const String text = getValueOrEmpty(request, "offset");
+            const int error = temperatureOffset->isValidValue(text) ? changeCalibration(text.toDouble()) : 400;
+            if (error) this->network->setPageStatus(page, error);
+            page->print(!error ? F("Calibration saved and sent to the thermostat.") :
+                        error == 400 ? F("Invalid offset. No changes saved.") :
+                        error == 503 ? F("The thermostat controller is not ready. No changes saved. Try again.") :
+                                       F("The calibration could not be stored. No changes made."));
+        });
+        addPage(calibrationPage);
 
 		// Pages reinit		
 		WPage * reinitPage=new WPage(ID_PAGE_REINIT, TITLE_PAGE_REINIT);
@@ -1102,7 +1154,7 @@ public:
             const bool hold = manual && deviceOn->getBoolean() && !ecoMode->getBoolean();
             page->format(PSTR("<b><small>%s</small>%s &middot; "), hold ?
                          (switchBackToAuto->getBoolean() ? "Resumes" : "Next period · hold active") : "Next period", when);
-            page->print(schedules[period + 2] / getTemperatureFactor(), 1);
+            page->print(panelToUser(schedules[period + 2]), 1);
             page->print(F(" &deg;C</b>"));
         }
     }
@@ -1229,7 +1281,7 @@ public:
             snprintf(buf, sizeof buf, "%02u:%02u", static_cast<unsigned>(schedules[start + 1]),
                      static_cast<unsigned>(schedules[start]));
         } else if (key[2] == 't') {
-            dtostrf(schedules[start + 2] / getTemperatureFactor(), 0, 1, buf);
+            dtostrf(panelToUser(schedules[start + 2]), 0, 1, buf);
         } else return {};
         return String(buf);
     }
@@ -1244,6 +1296,7 @@ public:
         };
         for (byte b : profile) append(b);
         for (byte b : schedules) append(b);
+        append(static_cast<byte>(calibrationSteps));
         *out = 0;
     }
 
@@ -1297,14 +1350,17 @@ public:
         if (key[2] != 't' || !*value) return false;
         char* end;
         const double temperature = strtod(value, &end);
-        const double raw = temperature * getTemperatureFactor();
-        const double minimum = getThermostatModel() == MODEL_BAC_002_ALW ? 10.0 : 5.0;
-        if (end == value || *end || !std::isfinite(temperature) || temperature < 5 ||
-            temperature > 45 || raw > 255 || fabs(raw - round(raw)) >= 0.001) return false;
+        // The widest panel range (5–45 °C) plus the widest calibration.
+        if (end == value || *end || !std::isfinite(temperature) || temperature < 0 || temperature > 50) return false;
+        const double exact = temperature * getTemperatureFactor();
+        const int32_t raw = userToPanel(temperature);
+        const double panelDegrees = raw / getTemperatureFactor();
+        if (panelDegrees < 5 || panelDegrees > 45 || raw > 255 || fabs(exact - round(exact)) >= 0.001) return false;
         // A 36-field form includes unedited panel-only values. Never let a
         // copy, a draft or an MQTT update introduce one in another slot.
-        if ((temperature < minimum || temperature > 35) && round(raw) != schedules[start + 2]) return false;
-        if (encoded) encoded[0] = static_cast<byte>(round(raw));
+        if ((temperature < minimumTarget() || temperature > 35 || raw < lowestPanelTarget() || raw > highestPanelTarget()) &&
+            raw != schedules[start + 2]) return false;
+        if (encoded) encoded[0] = static_cast<byte>(raw);
         return true;
     }
     bool validSchedulesOrder(const byte* program = nullptr) const {
@@ -1371,7 +1427,7 @@ public:
     		buffer[2] = 'h';
     		json->propertyString(buffer, timeStr);
     		buffer[2] = 't';
-    		json->propertyDouble(buffer, (double) schedules[startAddr + i * 3 + 2]	/ getTemperatureFactor());
+    		json->propertyDouble(buffer, panelToUser(schedules[startAddr + i * 3 + 2]));
     	}
     }
 
@@ -1563,10 +1619,16 @@ public:
     // requirements without running setters, independent of JSON member order.
     bool planWrite(WProperty* property, const char* text, WWritePlan& plan) override {
         constexpr unsigned On = 1, Off = 2, Auto = 4, Manual = 8, Eco = 16, Normal = 32;
-        constexpr unsigned Heat = 64, Cool = 128, Fan = 256;
+        constexpr unsigned Heat = 64, Cool = 128, Fan = 256, Calibrate = 512;
         const bool bac = getThermostatModel() == MODEL_BAC_002_ALW;
         unsigned flags = plan.flags;
-        if (property == targetTemperature) {
+        // A calibration rewrites the setpoint and program. Its meaning would
+        // depend on member order if combined with another climate command.
+        if (flags & Calibrate) return false;
+        if (property == temperatureOffset) {
+            if (flags || plan.last) return false;
+            flags |= Calibrate;
+        } else if (property == targetTemperature) {
             plan.last = property;
             flags |= Manual;
         } else if (property->isReadOnly()) return false;
@@ -1734,6 +1796,7 @@ public:
             {"sensor", "_floorsensor", "Temperature Floor", DISCOVERY_MCU_AVAILABLE, DISCOVERY_SENSORFLOOR, nullptr},
             {"sensor", "_rssi", "WiFi RSSI", DISCOVERY_WIFI_AVAILABLE, DISCOVERY_SENSORRSSI, nullptr},
             {"sensor", "_ip", "IP", DISCOVERY_WIFI_AVAILABLE, DISCOVERY_SENSORIP, nullptr},
+            {"number", "_temperature_offset", "Temperature offset", DISCOVERY_MCU_AVAILABLE, DISCOVERY_CALIBRATION, nullptr},
             {"switch", "_keypad_lock", "Keypad lock", DISCOVERY_MCU_AVAILABLE, DISCOVERY_LOCK_ICON, "locked"},
             {"switch", "_resume_schedule", "Resume schedule at next period", DISCOVERY_MCU_AVAILABLE,
                 DISCOVERY_CONFIG, PROP_SWITCHBACKTOAUTO},
@@ -1751,8 +1814,12 @@ public:
                 if (!writeDiscoveryTemplate(buffer, DISCOVERY_ENTITY,
                         {entity.name, id.c_str(), firmware.c_str(), mac.c_str(), network->getMqttTopic()}) ||
                     (entity.availability == DISCOVERY_DIAGNOSTIC && !writeDiscoveryTemplate(buffer, DISCOVERY_WIFI_AVAILABLE, {})) ||
-                    !writeDiscoveryTemplate(buffer, entity.availability, {}) ||
-                    !writeDiscoveryTemplate(buffer, entity.format, {})) return false;
+                    !writeDiscoveryTemplate(buffer, entity.availability, {})) return false;
+                if (entity.format == DISCOVERY_CALIBRATION) {
+                    char step[6];
+                    dtostrf(getTemperaturePrecision(), 3, 1, step);
+                    if (!writeDiscoveryTemplate(buffer, entity.format, {step})) return false;
+                } else if (!writeDiscoveryTemplate(buffer, entity.format, {})) return false;
                 if (entity.switchProperty && !writeDiscoveryTemplate(buffer, DISCOVERY_SWITCH,
                         {entity.switchProperty, entity.switchProperty})) return false;
             }
@@ -1789,6 +1856,76 @@ protected:
         return temperatureScale;
 	}
 
+    double panelToUser(int32_t raw) {
+        return WCalibration::toUser(raw, calibrationSteps, getTemperatureFactor());
+    }
+    int32_t userToPanel(double degrees) {
+        return WCalibration::toPanel(degrees, calibrationSteps, getTemperatureFactor());
+    }
+    double minimumTarget() {
+        return getThermostatModel() == MODEL_BAC_002_ALW ? 10.0 : 5.0;
+    }
+    // Remote limits in the panel's own units. A program stores one byte per target.
+    int32_t lowestPanelTarget() {
+        return static_cast<int32_t>(minimumTarget() * getTemperatureFactor());
+    }
+    int32_t highestPanelTarget() {
+        return static_cast<int32_t>(fmin(35 * getTemperatureFactor(), 255));
+    }
+
+    int32_t highestManualPanelTarget() {
+        return static_cast<int32_t>(35 * getTemperatureFactor());
+    }
+
+    // Returns 0, or an HTTP status when nothing was changed.
+    int changeCalibration(double degrees) {
+        int steps = 0, error = 0;
+        if (!WCalibration::parse(degrees, getTemperatureFactor(), steps)) error = 400;
+        else if (steps != calibrationSteps) {
+            // Needs the panel's current program, and no write still in flight.
+            if (!controllerReady() || !receivedSchedules() || writes.pending()) error = 503;
+            else if (!network->getSettings()->beginUpdate()) error = 503;
+            else {
+                storedCalibration->setUnsignedLong(WCalibration::encode(steps, getTemperatureFactor()));
+                if (!network->getSettings()->endUpdate()) error = 500;
+            }
+            if (!error) applyCalibration(steps);
+        }
+        // MQTT updates the property before its callback. Report the value in use.
+        temperatureOffset->setSuppressOnChange();
+        temperatureOffset->setDouble(panelToUser(0));
+        if (error) {
+            temperatureOffset->setChanged();
+            notifyState();
+        }
+        return error;
+    }
+
+    // Keep the user's targets and move the values the panel works with.
+    // Displayed values are always panel + offset, so a lost write shows up
+    // in the next report instead of being hidden.
+    void applyCalibration(int steps) {
+        const int shift = calibrationSteps - steps;
+        const bool manual = schedulesMode->equalsString(SCHEDULES_MODE_OFF) && !ecoMode->getBoolean();
+        calibrationSteps = steps;
+        bool changed = false;
+        for (unsigned i = 2; i < sizeof(schedules); i += 3) {
+            // Stay within the remote limits, but never pull in a wider value set on the panel.
+            const int32_t old = schedules[i], low = lowestPanelTarget(), high = highestPanelTarget();
+            const byte next = static_cast<byte>(WCalibration::clamp(old + shift, old < low ? old : low, old > high ? old : high));
+            changed |= next != schedules[i];
+            schedules[i] = next;
+        }
+        // In AUTO or ECO a setpoint command could end that mode. Leave the
+        // stored manual target on the panel and only correct how it reads.
+        if (!manual) targetTemperatureManualMode -= shift / getTemperatureFactor();
+        updateReportedTemperature(false);
+        if (manual) targetTemperatureManualModeToMcu();
+        if (changed) schedulesToMcu();
+        updateTargetTemperature();
+        notifyState();
+    }
+
 private:
     WClock *wClock;
     int receiveIndex;
@@ -1804,6 +1941,9 @@ private:
     WProperty* state;
     WProperty* targetTemperature;
     WProperty* actualTemperature;
+    WProperty* temperatureOffset = nullptr;
+    WProperty* storedCalibration = nullptr;
+    int calibrationSteps = 0;
     WProperty* actualFloorTemperature = nullptr;
 	WProperty* mode;
 	WProperty* preset;
@@ -1878,7 +2018,8 @@ private:
         if (!reading) return false;
         const int32_t raw = external ? panel.floor : panel.temperature;
         if (panel.valid(raw, external)) {
-            const double degrees = raw / getTemperatureFactor();
+            // The floor probe is a separate sensor and stays uncorrected.
+            const double degrees = external ? raw / getTemperatureFactor() : panelToUser(raw);
             if (reading->equalsDouble(degrees)) return false;
             reading->setDouble(degrees);
         } else {
@@ -1920,6 +2061,7 @@ private:
                 // The BHT panel's installer menu can raise its maximum to 45 °C.
                 const bool heating = getThermostatModel() == MODEL_BHT_002_GBLW;
                 if (newValue < 5.0 || newValue > (heating ? 45.0 : 35.0)) break;
+                newValue = panelToUser(decodeMcuValue(value));
                 changed = !WProperty::isEqual(targetTemperatureManualMode, newValue, 0.01);
                 targetTemperatureManualMode = newValue;
                 if (changed) updateTargetTemperature();
@@ -2211,7 +2353,7 @@ private:
                 notifyState();
             }
         } else {
-            const double value = scheduled ? schedules[currentSchedulePeriod + 2] / getTemperatureFactor()
+            const double value = scheduled ? panelToUser(schedules[currentSchedulePeriod + 2])
                                            : targetTemperatureManualMode;
             targetTemperature->setSuppressOnChange();
             targetTemperature->setDouble(value);
@@ -2275,7 +2417,9 @@ private:
             if (network->log()->isEnabled(LOG_LEVEL_NOTICE))
                 network->log()->notice(F("Set target Temperature (manual mode) to %s"), String(targetTemperatureManualMode).c_str());
     	    //55 AA 00 06 00 08 02 02 00 04 00 00 00 2C
-			const uint32_t value = static_cast<uint32_t>(round(targetTemperatureManualMode * getTemperatureFactor()));
+			// A target outside the panel's range is limited here. Its echo then corrects the display.
+			const uint32_t value = static_cast<uint32_t>(WCalibration::clamp(userToPanel(targetTemperatureManualMode),
+                lowestPanelTarget(), highestManualPanelTarget()));
     	    unsigned char setTemperatureCommand[] = { 0x55, 0xAA, 0x00, 0x06, 0x00, 0x08,
     	    		0x02, 0x02, 0x00, 0x04,
                     static_cast<byte>(value >> 24U), static_cast<byte>(value >> 16U),
@@ -2580,6 +2724,7 @@ private:
 
         row(F("Device On:"), deviceOn->getBoolean() ? "On" : "Off");
         reading(F("Current Temperature:"), actualTemperature);
+        if (calibrationSteps) reading(F("Temperature offset:"), temperatureOffset);
         if (actualFloorTemperature) reading(F("Current Floor-Temperature:"), actualFloorTemperature);
         if (getThermostatModel() == MODEL_BHT_002_GBLW) {
             auto raw = [page](const __FlashStringHelper* label, int32_t value) {

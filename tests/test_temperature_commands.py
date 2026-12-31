@@ -30,7 +30,7 @@ struct Probe : WDevice {
  unsigned stateChanges=0;void notifyState(){++stateChanges;}
  Net net;Net*network=&net;Clock clock;Clock*wClock=&clock;
  bool receivingDataFromMcu=false,schedulesReceived=true,relayHardware=false,coolingHardware=false;int model=MODEL_BHT_002_GBLW;
- double targetTemperatureManualMode=18,factor=2;
+ double targetTemperatureManualMode=18,factor=2;WProperty*temperatureOffset=nullptr;
  int currentSchedulePeriod=0;uint32_t lastScheduleTime=0;byte schedules[54]{};unsigned char receivedCommand[1024]{};
  WTargetTemperatureProperty target{"targetTemperature","Target",5,35};
  WProperty actual{"temperature","Actual",DOUBLE},deadzone{"deadzone","Deadzone",BYTE},power{"deviceOn","Power",BOOLEAN},eco{"ecoMode","Eco",BOOLEAN},
@@ -40,6 +40,10 @@ struct Probe : WDevice {
  WProperty*targetTemperature=&target,*actualTemperature=&actual,*deadzoneTemp=&deadzone,*deviceOn=&power,*ecoMode=&eco,*preset=&presetValue,
  *schedulesMode=&schedule,*holdState=&hold,*mode=&overall,*state=&outputState,*action=&outputAction,*systemMode=&sys,*fanMode=&fan,*switchBackToAuto=&back;
  byte getThermostatModel(){return model;}double getTemperatureFactor(){return factor;}
+ int calibrationSteps=0;double panelToUser(int32_t r){return WCalibration::toUser(r,calibrationSteps,getTemperatureFactor());}
+ int32_t userToPanel(double d){return WCalibration::toPanel(d,calibrationSteps,getTemperatureFactor());}
+ double minimumTarget(){return getThermostatModel()==1?10:5;}int32_t lowestPanelTarget(){return int32_t(minimumTarget()*getTemperatureFactor());}
+ int32_t highestPanelTarget(){return int32_t(fmin(35*getTemperatureFactor(),255));}int32_t highestManualPanelTarget(){return int32_t(35*getTemperatureFactor());}
  bool isSupportingHeatingRelay(){return relayHardware;}bool isSupportingCoolingRelay(){return coolingHardware;}
  byte getSchedulesDayOffset(){return 0;}bool receivedSchedules(){return schedulesReceived;}
  Probe(){

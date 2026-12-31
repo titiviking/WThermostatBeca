@@ -100,3 +100,5 @@ struct TestSerial {
 #if !defined(__GLIBC__) || __GLIBC__ < 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ < 38)
 inline size_t strlcpy(char* out,const char* text,size_t capacity){size_t length=strlen(text);if(capacity){size_t n=std::min(length,capacity-1);memcpy(out,text,n);out[n]=0;}return length;}
 #endif
+// Fixtures convert panel temperatures like the production device.
+#include "WThermostat/WCalibration.h"

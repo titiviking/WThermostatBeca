@@ -74,6 +74,8 @@ struct Net{
 };
 struct Probe{Net net;Net*network=&net;bool ready=false;byte schedules[54]{};
  bool receivedSchedules(){return ready;}double getTemperatureFactor(){return 2;}
+ int calibrationSteps=0;double panelToUser(int32_t r){return WCalibration::toUser(r,calibrationSteps,getTemperatureFactor());}
+ int32_t userToPanel(double d){return WCalibration::toPanel(d,calibrationSteps,getTemperatureFactor());}
  const char*getId(){return "thermostat";}
 ''' + ''.join(method(BECA, name) for name in ('toJsonSchedules', 'writeSchedulesJson', 'sendSchedules', 'sendSchedulesToMqtt')) + r'''
 };
@@ -202,6 +204,10 @@ struct Probe{Net net;Net*network=&net;bool ready=false,schedulesChanged=false;by
  unsigned writes=0,replies=0;WPage page{"schedules","Schedules"};
  byte offset=0;byte getSchedulesDayOffset(){return offset;}
  bool receivedSchedules(){return ready;}int getThermostatModel(){return 0;}double getTemperatureFactor(){return 2;}
+ int calibrationSteps=0;double panelToUser(int32_t r){return WCalibration::toUser(r,calibrationSteps,getTemperatureFactor());}
+ int32_t userToPanel(double d){return WCalibration::toPanel(d,calibrationSteps,getTemperatureFactor());}
+ double minimumTarget(){return getThermostatModel()==1?10:5;}int32_t lowestPanelTarget(){return int32_t(minimumTarget()*getTemperatureFactor());}
+ int32_t highestPanelTarget(){return int32_t(fmin(35*getTemperatureFactor(),255));}int32_t highestManualPanelTarget(){return int32_t(35*getTemperatureFactor());}
  bool controllerReady(){return ready;}
  void schedulesToMcu(){++writes;}void sendSchedulesToMqtt(){++replies;}void commandHexStrToSerial(String){assert(false);}
  void install(){WPage*schedulePage=&page;
@@ -219,7 +225,7 @@ int main(){Probe p;p.install();AsyncWebServerRequest request;Capture sink;WCheck
  p.handleUnknownMqttCallback("reply","schedules/","{\"w1t\":21}",10);
  assert(p.writes==0&&p.replies==0);for(byte value:p.schedules)assert(value==0);
  p.ready=true;p.page.submittedPage(&request,&output);assert(p.writes==0&&p.net.status==409); // Missing baseline
- char baseline[115];p.scheduleBaseline(baseline);request.baseline=baseline;
+ char baseline[117];p.scheduleBaseline(baseline);request.baseline=baseline;
  p.page.submittedPage(&request,&output);assert(p.writes==1&&p.schedules[2]==40);
  p.scheduleBaseline(baseline);request.baseline=baseline; // Browser now edits this version
  p.handleUnknownMqttCallback("reply","schedules/","{\"w1t\":21}",10);

@@ -47,6 +47,10 @@ struct Probe {
     byte getSchedulesDayOffset(){return offset;}
     byte getThermostatModel(){return model;}
     float getTemperatureFactor(){return factor;}
+ int calibrationSteps=0;double panelToUser(int32_t r){return WCalibration::toUser(r,calibrationSteps,getTemperatureFactor());}
+ int32_t userToPanel(double d){return WCalibration::toPanel(d,calibrationSteps,getTemperatureFactor());}
+ double minimumTarget(){return getThermostatModel()==1?10:5;}int32_t lowestPanelTarget(){return int32_t(minimumTarget()*getTemperatureFactor());}
+ int32_t highestPanelTarget(){return int32_t(fmin(35*getTemperatureFactor(),255));}int32_t highestManualPanelTarget(){return int32_t(35*getTemperatureFactor());}
     void updateTargetTemperature(){}
     void resetAll(){receiveIndex=-1;commandLength=-1;recoveredHeader=false;}
     void processSerialCommand(unsigned long){++frames;}
@@ -112,6 +116,8 @@ struct WJson{std::map<std::string,String>strings;std::map<std::string,double>num
  void propertyString(const char*k,const char*v){strings[k]=v;}void propertyDouble(const char*k,double v){numbers[k]=v;}};
 const char SCHEDULES_DAYS[]="wau",SCHEDULES_PERIODS[]="123456";
 struct Probe{byte schedules[54]{};double getTemperatureFactor(){return 2;}
+ int calibrationSteps=0;double panelToUser(int32_t r){return WCalibration::toUser(r,calibrationSteps,getTemperatureFactor());}
+ int32_t userToPanel(double d){return WCalibration::toPanel(d,calibrationSteps,getTemperatureFactor());}
 '''+method(BECA, 'toJsonSchedules')+r'''
 };
 int main(){
