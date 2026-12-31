@@ -4,7 +4,7 @@ Control a compatible **ESP8266 Beca, Moes or Qiumi thermostat** from a browser o
 
 This fork is **[WThermostat-Labo](https://github.com/labodj/WThermostatBeca-labo) 1.28.6 plus temperature calibration and an upgrade path that keeps your settings from 1.20.beta1-jrs and 1.20.titiviking**.
 
-**[Get the firmware](#get-the-firmware)** · [Check your hardware](#hardware-compatibility) · [Upgrade an existing thermostat](#upgrade-an-existing-thermostat) · [Version history](Changes.md)
+**[Download the latest firmware](https://github.com/titiviking/WThermostatBeca/releases/latest)** · [Check your hardware](#hardware-compatibility) · [Upgrade an existing thermostat](#upgrade-an-existing-thermostat) · [Version history](Changes.md)
 
 [![Build](https://github.com/titiviking/WThermostatBeca/actions/workflows/build.yml/badge.svg)](https://github.com/titiviking/WThermostatBeca/actions/workflows/build.yml)
 
@@ -44,10 +44,7 @@ The firmware replaces the software on the ESP8266. The separate MCU determines w
 
 ## Get the firmware
 
-This fork has no published releases yet. There are two ways to get an image:
-
-- [Build it yourself](#build-and-test). The files are written to `build_output/firmware/`.
-- Sign in to GitHub, open a successful run of the [Build workflow](https://github.com/titiviking/WThermostatBeca/actions/workflows/build.yml) and download its artifact. The images and `SHA256SUMS` are in its `release` folder. Artifacts expire.
+**[Download the latest release](https://github.com/titiviking/WThermostatBeca/releases/latest)**. Take `wthermostat-<version>.bin`, or `.bin.gz` if the installed firmware supports it, together with `SHA256SUMS`. You can also [build it yourself](#build-and-test).
 
 Labo releases do not contain the additions above. **Do not install one over 1.20.beta1-jrs or 1.20.titiviking**: it cannot read their settings layout.
 
@@ -59,7 +56,7 @@ Labo releases do not contain the additions above. **Do not install one over 1.20
 
 ## Upgrade an existing thermostat
 
-1. Record your current firmware, network settings and controller profile. For a thermostat already running this fork with gzip support, take **`wthermostat-<version>.bin.gz`** and `SHA256SUMS` from the same [workflow artifact](#get-the-firmware). Use the raw `.bin` if the installed bootloader’s gzip support is unknown. Run `sha256sum --ignore-missing -c SHA256SUMS` and check that the image reports `OK`. A local build has no `SHA256SUMS`.
+1. Record your current firmware, network settings and controller profile. For a thermostat already running this fork with gzip support, take **`wthermostat-<version>.bin.gz`** and `SHA256SUMS` from the same [release](https://github.com/titiviking/WThermostatBeca/releases/latest). Use the raw `.bin` if the installed bootloader’s gzip support is unknown. Run `sha256sum --ignore-missing -c SHA256SUMS` and check that the image reports `OK`. A local build has no `SHA256SUMS`.
 2. Open **Firmware Update** in the device's web interface, compare the file size with **Maximum OTA upload** and upload the file as downloaded. Keep the thermostat powered through the reboot.
 3. Reopen the device, check the version on **Info**, then check the clock, stored programs and MQTT availability. Recognized legacy layouts migrate on a normal upgrade. AP fallback is enabled once on migration and subsequently follows your saved choice.
 
