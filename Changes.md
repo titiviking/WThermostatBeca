@@ -2,6 +2,14 @@
 
 Entries run from newest to oldest. The Labo fork starts at 1.24. Downloadable builds and their original release notes are listed on [GitHub Releases](https://github.com/labodj/WThermostatBeca-labo/releases).
 
+## Version 1.28.6-titiviking.1
+
+* Add a temperature calibration from −5 to +5 °C on its own page, over MQTT and in Home Assistant. The panel receives corrected targets.
+* Migrate settings from 1.20.beta1-jrs and 1.20.titiviking, which store a longer Wi-Fi password field.
+* Announce the device name over mDNS instead of its IP address.
+
+[Fork review and merge notes](docs/merged-forks.md)
+
 ## Version 1.28.6
 
 * **Recover when heating stops.** On an affected ESP8266, a timer could jump backwards as the relay opened. The watchdog would then reset a responsive thermostat several seconds later. The standard firmware checks that the timer is moving again and the same watchdog alarm is still far in the future before asking the SDK to reschedule it. The watchdog remains active during normal operation.
