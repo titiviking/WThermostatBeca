@@ -96,6 +96,7 @@ int main() {
 #include "lib/WAdapter/WAdapter/WStringProperty.h"
 #include "lib/WAdapter/WAdapter/WNetworkStrings.h"
 #include "lib/WAdapter/WAdapter/WWifiPassword.h"
+#include "lib/WAdapter/WAdapter/WLegacyLayout.h"
 ''' + constants + r'''
 struct Probe{
  Print output;WLog logger{0,0,&output};WLog*wlog=&logger;WSettings*settings=nullptr,*settingsOld=nullptr;
