@@ -34,6 +34,7 @@
 #include "WSettings.h"
 #include "WWifiPassword.h"
 #include "WNetworkStrings.h"
+#include "WLegacyLayout.h"
 #include "WDigestAuth.h"
 #include "WJsonParser.h"
 #include "WLog.h"
@@ -488,13 +489,20 @@ public:
 				//WebThings
 				if (this->isSupportingWebThing()) {
 					//Make the thing discoverable
-					String mdnsName = this->getDeviceIp().toString();
+					// A host label holds letters, digits and hyphens. An IP address never resolved.
+					String mdnsName;
+					for (const char* c = getIdx(); *c && mdnsName.length() < 32; ++c) {
+						if (isalnum(static_cast<unsigned char>(*c))) mdnsName += static_cast<char>(tolower(*c));
+						else if (mdnsName.length() && !mdnsName.endsWith("-")) mdnsName += '-';
+					}
+					if (mdnsName.endsWith("-")) mdnsName.remove(mdnsName.length() - 1);
+					if (!mdnsName.length()) mdnsName = F("thermostat");
 					MDNS.end();
 					if (MDNS.begin(mdnsName)) {
 						MDNS.addService(STR_HTTP, STR_TCP, httpPort);
-						MDNS.addServiceTxt(STR_HTTP, STR_TCP, STR_URL, (String)STR_HTTP + "://" + mdnsName + (String)URI_THINGS);
+						MDNS.addServiceTxt(STR_HTTP, STR_TCP, STR_URL, (String)STR_HTTP + "://" + mdnsName + ".local" + (String)URI_THINGS);
 						MDNS.addServiceTxt(STR_HTTP, STR_TCP, STR_WEBTHING, STR_TRUE);
-						wlog->notice(F("MDNS responder started at %s"), mdnsName.c_str());
+						wlog->notice(F("MDNS responder started at %s.local"), mdnsName.c_str());
 					}
 				}
 		#endif
@@ -2371,9 +2379,17 @@ private:
             const bool wide = longSsid || version == NETWORKSETTINGS_PRE_FAS114;
             const bool withTopics = version == NETWORKSETTINGS_PRE_109 ||
                 version == NETWORKSETTINGS_PRE_FAS123 || version == NETWORKSETTINGS_PR2;
+            bool widePassword = false;
+            if (version == NETWORKSETTINGS_PRE_FAS123) {
+                settingsFlash.begin(EEPROM_SIZE);
+                widePassword = settingsFlash.length() == EEPROM_SIZE &&
+                    WLegacyLayout::hasWidePassword([](int address) { return settingsFlash.read(address); });
+                settingsFlash.end();
+                if (widePassword) wlog->notice(F("Reading 1.20-jrs settings layout"));
+            }
             settingsOld->setString(PROP_IDX, wide ? 32 : 16, "");
             settingsOld->setString(PROP_SSID, longSsid ? 64 : 32, "");
-            settingsOld->setString(PROP_PASSWORD, 32, "");
+            settingsOld->setString(PROP_PASSWORD, widePassword ? 64 : 32, "");
             settingsOld->setByte(PROP_NETBITS1, NETBITS1_MQTT | NETBITS1_HASS);
             settingsOld->setString(PROP_MQTTSERVER, 32, "");
             settingsOld->setString(PROP_MQTTPORT, wide || withTopics ? 4 : 5, "1883");
@@ -2418,6 +2434,14 @@ private:
             oldStrings[3] = settingsOld->getString(PROP_MQTTTOPIC);
         }
         settings->writesEnabled = networkStrings.loadAndMigrate(legacyStrings, settingsOld ? &oldStrings : nullptr);
+        // The legacy field keeps 32 characters. Store a longer password in the
+        // extension before the old layout is replaced.
+        const char* oldPassword = settingsOld ? settingsOld->getString(PROP_PASSWORD) : nullptr;
+        if (settings->writesEnabled && oldPassword && strlen(oldPassword) > 32) {
+            const String password(oldPassword);
+            settings->writesEnabled = password.length() == strlen(oldPassword) &&
+                WWifiPassword::save(getSsid(), password);
+        }
         if (!settings->writesEnabled) wlog->error(F("Network migration could not preserve full values; settings writes disabled"));
 
         if (netBits1->getByte() == 0xFF) netBits1->setByte(NETBITS1_MQTT | NETBITS1_HASS);
