@@ -30,7 +30,7 @@ struct Probe : WDevice {
  unsigned stateChanges=0;void notifyState(){++stateChanges;}
  Net net;Net*network=&net;Clock clock;Clock*wClock=&clock;
  bool receivingDataFromMcu=false,schedulesReceived=true,relayHardware=false,coolingHardware=false;int model=MODEL_BHT_002_GBLW;
- double targetTemperatureManualMode=18,factor=2;WProperty*temperatureOffset=nullptr;
+ double targetTemperatureManualMode=18,factor=2;WProperty*temperatureOffset=nullptr,*locked=nullptr;
  int currentSchedulePeriod=0;uint32_t lastScheduleTime=0;byte schedules[54]{};unsigned char receivedCommand[1024]{};
  WTargetTemperatureProperty target{"targetTemperature","Target",5,35};
  WProperty actual{"temperature","Actual",DOUBLE},deadzone{"deadzone","Deadzone",BYTE},power{"deviceOn","Power",BOOLEAN},eco{"ecoMode","Eco",BOOLEAN},
