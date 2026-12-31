@@ -31,8 +31,11 @@ struct AsyncWebServerRequest {
 struct AsyncWebServer {
     template <class... T> void on(T...) {}
 };
-String getValueOrEmpty(AsyncWebServerRequest *, const char *) {
-    return "";
+std::map<std::string, std::string> formFields;
+int pageStatus = 200;
+String getValueOrEmpty(AsyncWebServerRequest *, const char *name) {
+    const auto field = formFields.find(name);
+    return field == formFields.end() ? "" : field->second;
 }
 #include "lib/WAdapter/WAdapter/WDevice.h"
 #include "lib/WAdapter/WAdapter/WJsonParser.h"
@@ -68,7 +71,7 @@ struct WNetwork {
     void setDesiredModeAp() {}
     void setDesiredModeFallback() {}
     void setDesiredModeStation() {}
-    void setPageStatus(WCheckedPrint *, int) {}
+    void setPageStatus(WCheckedPrint *, int status) { pageStatus = status; }
     template <class... T> void sendJson(T...) {}
     const char *getIdx() { return "room_A-1"; }
     const char *getCsrfToken() { return "fixture"; }
@@ -112,6 +115,7 @@ struct Panel {
     std::map<byte, Bytes> points;
     const bool bac;
     const int scale;
+    bool staleReport = false;
     const std::string base = std::string(network.getMqttTopic()) + "/stat/things/thermostat/";
 
     static void frame(byte command, const Bytes &data) {
@@ -180,7 +184,8 @@ struct Panel {
                 report();
                 break;
             case 6: {
-                assert(!device.isDeviceStateComplete() && payload.size() >= 5);
+                // A stale report can already have confirmed the data point.
+                assert((staleReport || !device.isDeviceStateComplete()) && payload.size() >= 5);
                 byte id = payload[0];
                 assert(id == 1 || id == 2 || id == 4 || id == 5 || id == 6 ||
                        (bac ? (id == 0x66 || id == 0x67 || id == 0x68) : id == 0x65));
@@ -246,7 +251,131 @@ struct Panel {
         std::cout << ids << "\t" << network.messages.at(base + "properties") << std::endl;
         network.messages.clear();
     }
+    // Submit the production calibration page. Return its HTTP status.
+    int submitCalibration(const std::string &offset) {
+        WPage *page = device.firstPage;
+        while (page && strcmp(page->getId(), "calibration")) page = page->next;
+        assert(page);
+        formFields = {{"offset", offset}};
+        pageStatus = 200;
+        WStringStream html(2048);
+        WCheckedPrint out(&html);
+        page->submittedPage(nullptr, &out);
+        assert(out.ok() && *html.c_str());
+        return pageStatus;
+    }
+    void settle() {
+        tick();
+        for (int i = 0; i < 6 && !(device.isDeviceStateComplete() && Serial.output.empty()); ++i) {
+            assert(deliver().empty());
+            tick();
+        }
+        assert(device.isDeviceStateComplete());
+        refresh();
+    }
+    // Panel values, the reserved EEPROM word and the number of flash commits.
+    void emitWire() {
+        const auto number = [&](byte id) { return points.at(id)[6] * 256 + points.at(id)[7]; };
+        const Bytes &program = points.at(bac ? 0x68 : 0x65);
+        uint32_t word;
+        memcpy(&word, EEPROM.bytes.data() + 5, 4);
+        std::cout << "\t{\"setpoint\":" << number(2) << ",\"room\":" << number(3) << ",\"program\":[";
+        for (int i = 0; i < 18; ++i) std::cout << (i ? "," : "") << int(program[4 + 3 * i + 2]);
+        std::cout << "],\"word\":" << word << ",\"commits\":" << EEPROM.commits << "}" << std::endl;
+    }
+    // Calibration tests. Returns false for the commands of the other suites.
+    bool calibrationCommand(const std::string &field, const std::string &body) {
+        if (field == "@wire") {
+            emitWire();
+            return true;
+        }
+        if (field == "@fail-save") {
+            EEPROM.commitOk = body == "0";
+            std::cout << "\t{}" << std::endl;
+            return true;
+        }
+        if (field == "@set-program") {
+            // One temperature in panel units for all 18 periods.
+            Bytes &program = points.at(bac ? 0x68 : 0x65);
+            for (int i = 0; i < 18; ++i) program[4 + 3 * i + 2] = byte(std::stoi(body));
+            frame(7, program);
+            settle();
+            network.handleDeviceStateChange(&device);
+            emit("");
+            return true;
+        }
+        if (field == "@calibration-page") {
+            WPage *page = device.firstPage;
+            while (strcmp(page->getId(), "calibration")) page = page->next;
+            WStringStream html(2048);
+            WCheckedPrint out(&html);
+            page->printPage(nullptr, &out);
+            assert(out.ok());
+            std::string text;
+            for (const char *c = html.c_str(); *c; ++c)
+                if (*c == '"') text += "&quot;";
+                else if (static_cast<byte>(*c) >= ' ') text += *c;
+            std::cout << "\t{\"html\":\"" << text << "\"}" << std::endl;
+            return true;
+        }
+        const std::string prefix = "@form";
+        if (field.compare(0, prefix.size(), prefix)) return false;
+        int status = 0;
+        const std::string situation = field.substr(prefix.size());
+        if (situation == "-pending") {
+            // A keypad lock command that the panel has not confirmed yet.
+            device.getPropertyById("locked")->setBoolean(!device.getPropertyById("locked")->getBoolean());
+            assert(!device.isDeviceStateComplete());
+        } else if (situation == "-silent") {
+            testMillis += 60001;
+            testRtc += 60001U * 1000U / 6U;
+        }
+        if (situation == "-busy") {
+            // MQTT trace logging of a panel frame lets a web request in.
+            network.logger.setLevelNetwork(LOG_LEVEL_TRACE);
+            network.logger.setOnLogCommand([&](int, const char *) {
+                if (!status) status = submitCalibration(body);
+            });
+            points[3][7] ^= 1;
+            frame(7, points.at(3));
+            tick();
+            network.logger.setOnLogCommand(nullptr);
+            network.logger.setLevelNetwork(LOG_LEVEL_SILENT);
+            points[3][7] ^= 1;
+            frame(7, points.at(3));
+        } else if (situation == "-stale") {
+            // The panel repeats its previous values while the new ones are logged.
+            Bytes old = points.at(2);
+            const Bytes &program = points.at(bac ? 0x68 : 0x65);
+            old.insert(old.end(), program.begin(), program.end());
+            bool reading = false;
+            staleReport = true;
+            network.logger.setLevelNetwork(LOG_LEVEL_TRACE);
+            network.logger.setOnLogCommand([&](int, const char *) {
+                if (reading) return;
+                reading = true;
+                frame(7, old);
+                device.serviceSerial(wMillis());
+                Serial.position = 0;
+                Serial.input.clear();
+                reading = false;
+            });
+            status = submitCalibration(body);
+            network.logger.setOnLogCommand(nullptr);
+            network.logger.setLevelNetwork(LOG_LEVEL_SILENT);
+        } else status = submitCalibration(body);
+        assert(status);
+        const std::string ids = deliver();
+        staleReport = false;
+        settle();
+        network.handleDeviceStateChange(&device);
+        std::cout << ids << "\t{\"status\":" << status << ",\"state\":" << network.messages.at(base + "properties")
+                  << "}" << std::endl;
+        network.messages.clear();
+        return true;
+    }
     void command(std::string field, std::string body) {
+        if (calibrationCommand(field, body)) return;
         if (field == "@counter-step" || field == "@counter-wait" || field == "@counter-silence") {
             const bool silent = field == "@counter-silence";
             if (silent) {
@@ -433,6 +562,10 @@ int main(int argc, char **argv) {
                                      : 0);
     EEPROM.bytes[4] = 1;
     EEPROM.bytes[13] = argc > 2 ? byte(std::stoi(argv[2])) : (bac ? MODEL_BAC_002_ALW : MODEL_BHT_002_GBLW);
+    if (argc > 3) {
+        const uint32_t word = std::stoul(argv[3], nullptr, 16);
+        memcpy(EEPROM.bytes.data() + 5, &word, 4); // Reserved word with the calibration.
+    }
     static Panel panel(bac, scale, floor, EEPROM.bytes[13] >= COUNT_DEVICE_MODELS);
     for (std::string field, value; std::cin >> field >> value;)
         panel.command(field, value);
