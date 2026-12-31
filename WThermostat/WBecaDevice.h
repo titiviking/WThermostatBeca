@@ -1619,20 +1619,22 @@ public:
     // requirements without running setters, independent of JSON member order.
     bool planWrite(WProperty* property, const char* text, WWritePlan& plan) override {
         constexpr unsigned On = 1, Off = 2, Auto = 4, Manual = 8, Eco = 16, Normal = 32;
-        constexpr unsigned Heat = 64, Cool = 128, Fan = 256, Calibrate = 512;
+        constexpr unsigned Heat = 64, Cool = 128, Fan = 256, Calibrate = 512, Lock = 1024;
         const bool bac = getThermostatModel() == MODEL_BAC_002_ALW;
         unsigned flags = plan.flags;
         // A calibration rewrites the setpoint and program. Its meaning would
         // depend on member order if combined with another climate command.
         if (flags & Calibrate) return false;
         if (property == temperatureOffset) {
-            if (flags || plan.last) return false;
+            // Refuse here too, so that an HTTP client never sees "accepted".
+            if (flags || plan.last || writes.pending()) return false;
             flags |= Calibrate;
         } else if (property == targetTemperature) {
             plan.last = property;
             flags |= Manual;
         } else if (property->isReadOnly()) return false;
         else if (property == deviceOn) flags |= !strcasecmp(text, "true") ? On : Off;
+        else if (property == locked) flags |= Lock;  // Its pending write would refuse a calibration.
         else if (property == ecoMode) flags |= !strcasecmp(text, "true") ? Eco : Normal;
         else if (property == schedulesMode) flags |= !strcmp(text, SCHEDULES_MODE_AUTO) ? Auto : Manual;
         else if (property == mode || property == systemMode) {
@@ -1883,7 +1885,9 @@ protected:
         if (!WCalibration::parse(degrees, getTemperatureFactor(), steps)) error = 400;
         else if (steps != calibrationSteps) {
             // Needs the panel's current program, and no write still in flight.
-            if (!controllerReady() || !receivedSchedules() || writes.pending()) error = 503;
+            // A web request can arrive while a panel frame logs over MQTT.
+            // Setpoint writes are suppressed until that frame is finished.
+            if (!controllerReady() || !receivedSchedules() || writes.pending() || receivingDataFromMcu) error = 503;
             else if (!network->getSettings()->beginUpdate()) error = 503;
             else {
                 storedCalibration->setUnsignedLong(WCalibration::encode(steps, getTemperatureFactor()));
@@ -1920,8 +1924,14 @@ protected:
         // stored manual target on the panel and only correct how it reads.
         if (!manual) targetTemperatureManualMode -= shift / getTemperatureFactor();
         updateReportedTemperature(false);
-        if (manual) targetTemperatureManualModeToMcu();
+        // Logging a write can take in a panel report with the old values.
+        // Encode the program before that, and keep the requested setpoint.
+        const double target = targetTemperatureManualMode;
         if (changed) schedulesToMcu();
+        if (manual) {
+            targetTemperatureManualMode = target;
+            targetTemperatureManualModeToMcu();
+        }
         updateTargetTemperature();
         notifyState();
     }
@@ -2414,12 +2424,13 @@ private:
     }
     void targetTemperatureManualModeToMcu() {
     	if (!this->receivingDataFromMcu) {
+			// A target outside the panel's range is limited here. Its echo then corrects the display.
+			// Encode it before logging, which can take in a report with the previous setpoint.
+			const uint32_t value = static_cast<uint32_t>(WCalibration::clamp(userToPanel(targetTemperatureManualMode),
+                lowestPanelTarget(), highestManualPanelTarget()));
             if (network->log()->isEnabled(LOG_LEVEL_NOTICE))
                 network->log()->notice(F("Set target Temperature (manual mode) to %s"), String(targetTemperatureManualMode).c_str());
     	    //55 AA 00 06 00 08 02 02 00 04 00 00 00 2C
-			// A target outside the panel's range is limited here. Its echo then corrects the display.
-			const uint32_t value = static_cast<uint32_t>(WCalibration::clamp(userToPanel(targetTemperatureManualMode),
-                lowestPanelTarget(), highestManualPanelTarget()));
     	    unsigned char setTemperatureCommand[] = { 0x55, 0xAA, 0x00, 0x06, 0x00, 0x08,
     	    		0x02, 0x02, 0x00, 0x04,
                     static_cast<byte>(value >> 24U), static_cast<byte>(value >> 16U),
