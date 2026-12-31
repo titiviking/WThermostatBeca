@@ -42,6 +42,8 @@ Base of this branch: **labodj/WThermostatBeca-labo 1.28.6** (`f939e7b`).
 - The ECO target is an installer setting and cannot be corrected. The floor probe is not corrected.
 - Differences from EECSB: whole panel steps, so targets do not come back changed; no setpoint command in AUTO;
   refused while the panel is not ready; stored in reserved bytes with a tag.
+- A change is also refused while another panel write is unconfirmed, and together with another climate or keypad lock
+  command in one JSON message.
 
 The panel has its own compensation too: switch it off, hold Mode and Clock for 5 seconds, code 1 (−9 to +9 °C,
 default −1). [Manual](BHT-002-Manual-long.pdf). Prefer it when whole degrees are enough. It also corrects the display.
@@ -51,5 +53,8 @@ default −1). [Manual](BHT-002-Manual-long.pdf). Prefer it when whole degrees a
 Those builds store a 64-byte Wi-Fi password under the same version byte as fashberg's 32-byte layout. Other firmware
 reads every later field 32 bytes too early. This branch recognises the layout by the position of the MQTT port.
 Do not use the minimal image as a bridge: it drops the thermostat settings.
+
+One case cannot be told apart: a broker name starting with four digits, such as `2024nas.local`. Such an image is read
+as the 32-byte layout. An IP address is safe because of its dots. `tests/test_legacy_layout.py` covers both layouts.
 
 Older firmware cannot read the migrated settings. Going back to 1.20 means entering them again.
