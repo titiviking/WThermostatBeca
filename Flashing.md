@@ -6,7 +6,9 @@ Back up the original firmware before replacing it. Flashing changes the software
 
 ## Choose your way
 
-If the device already runs WThermostat-Labo, open **Update firmware** in its web interface and upload the normal image. After the restart, open **Info** to verify the version and MCU initialization, then check the setpoint and schedules. Keep power connected through the restart. The bootloader needs power while installing the new image.
+**Upgrading from 1.20.beta1-jrs or 1.20.titiviking?** Follow the [separate steps](README.md#upgrade-from-120beta1-jrs-or-120titiviking). Labo releases and the minimal image lose settings there.
+
+If the device already runs this fork or WThermostat-Labo, open **Update firmware** in its web interface and upload the normal image. After the restart, open **Info** to verify the version and MCU initialization, then check the setpoint and schedules. Keep power connected through the restart. The bootloader needs power while installing the new image.
 
 For a first installation, choose the method that matches the installed firmware and module.
 
@@ -33,7 +35,7 @@ Age alone is no reason to erase these sectors. A serial write of the same BIN no
 
 ## Download pre-built binaries
 
-Use the normal and minimal images from the same release of this fork. [WThermostat-Labo releases](https://github.com/labodj/WThermostatBeca-labo/releases).
+Use the normal and minimal images from the same build of this fork. [Get the firmware](README.md#get-the-firmware).
 
 ## Option 1: Use tuya-convert
 

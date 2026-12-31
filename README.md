@@ -1,14 +1,26 @@
-# WThermostat-Labo
+# WThermostat – titiviking fork
 
 Control a compatible **ESP8266 Beca, Moes or Qiumi thermostat** from a browser on your own network. Add Home Assistant or another MQTT client if you want automation. The thermostat's own controller continues to run its display, sensors and stored programs.
 
-**[Download the latest stable firmware](https://github.com/labodj/WThermostatBeca-labo/releases/latest)** · [Check your hardware](#hardware-compatibility) · [Upgrade an existing thermostat](#upgrade-an-existing-thermostat) · [Version history](Changes.md)
+This fork is **[WThermostat-Labo](https://github.com/labodj/WThermostatBeca-labo) 1.28.6 plus temperature calibration and an upgrade path that keeps your settings from 1.20.beta1-jrs and 1.20.titiviking**.
 
-[![Build](https://github.com/labodj/WThermostatBeca-labo/actions/workflows/build.yml/badge.svg)](https://github.com/labodj/WThermostatBeca-labo/actions/workflows/build.yml)
+**[Get the firmware](#get-the-firmware)** · [Check your hardware](#hardware-compatibility) · [Upgrade an existing thermostat](#upgrade-an-existing-thermostat) · [Version history](Changes.md)
+
+[![Build](https://github.com/titiviking/WThermostatBeca/actions/workflows/build.yml/badge.svg)](https://github.com/titiviking/WThermostatBeca/actions/workflows/build.yml)
+
+## What this fork adds to WThermostat-Labo
+
+| Feature | What it does |
+|---|---|
+| **Temperature calibration** | Corrects a thermostat that reads too high or too low by up to ±5 °C, in steps the panel can use (0.5 °C on most). Set it in the browser, over MQTT or in Home Assistant. The panel receives corrected targets, so heating follows the corrected temperature. [How it works](#temperature-calibration) |
+| **Upgrade from 1.20.beta1-jrs or 1.20.titiviking** | Those builds store a longer Wi-Fi password field, which moves every later setting. This fork recognizes that layout and keeps the network, MQTT, clock, thermostat and log settings. [Upgrade steps](#upgrade-from-120beta1-jrs-or-120titiviking) |
+| **Device name on the local network** | With WebThings enabled, mDNS announces `<device-name>.local` instead of an IP address. |
+
+On a BHT-6000, the upgrade from 1.20.titiviking kept the Wi-Fi and MQTT connection, and the panel took over a −0.5 °C calibration in schedule mode. Everything else, including other models, is covered by simulated tests only. The [fork review](docs/merged-forks.md) lists which changes from other forks were adopted or left out, and why.
 
 ## Differences from the fashberg firmware
 
-WThermostat-Labo builds on the local web interface, MQTT API and thermostat profiles from the original projects. If you already run the fashberg firmware, these are the changes you will notice. [Fashberg firmware](https://github.com/fashberg/WThermostatBeca) · [Original project by Klaus Ahrenberg](https://github.com/klausahrenberg/WThermostatBeca)
+These improvements come from WThermostat-Labo and are all included. WThermostat-Labo builds on the local web interface, MQTT API and thermostat profiles from the original projects. If you already run the fashberg firmware, these are the changes you will notice. [Fashberg firmware](https://github.com/fashberg/WThermostatBeca) · [Original project by Klaus Ahrenberg](https://github.com/klausahrenberg/WThermostatBeca)
 
 | When you use the thermostat | What the Labo fork improves |
 |---|---|
@@ -30,6 +42,15 @@ Check the **Wi-Fi module and thermostat controller profile** before downloading.
 
 The firmware replaces the software on the ESP8266. The separate MCU determines which sensors, relays and modes are available. Relay activity may be inferred from temperatures unless the device provides wired feedback. Check your revision and its wiring before installation. [Hardware guide](Installation.md) · [How the two controllers connect](docs/images/how-it-works.png)
 
+## Get the firmware
+
+This fork has no published releases yet. There are two ways to get an image:
+
+- [Build it yourself](#build-and-test). The files are written to `build_output/firmware/`.
+- Sign in to GitHub, open a successful run of the [Build workflow](https://github.com/titiviking/WThermostatBeca/actions/workflows/build.yml) and download its artifact. The images and `SHA256SUMS` are in its `release` folder. Artifacts expire.
+
+Labo releases do not contain the additions above. **Do not install one over 1.20.beta1-jrs or 1.20.titiviking**: it cannot read their settings layout.
+
 ## First installation and setup
 
 1. **Starting from stock firmware?** Identify the module, back up the original firmware and follow the method for your hardware. Serial flashing requires disconnecting mains power. Wireless conversion applies only to certain older stock versions. [First-flash guide](Flashing.md)
@@ -38,11 +59,22 @@ The firmware replaces the software on the ESP8266. The separate MCU determines w
 
 ## Upgrade an existing thermostat
 
-1. Record your current firmware, network settings and controller profile. For a thermostat already running this fork with gzip support, download **`wthermostat-<version>.bin.gz`** and `SHA256SUMS` from the same release. Use the raw `.bin` if the installed bootloader’s gzip support is unknown. Run `sha256sum --ignore-missing -c SHA256SUMS` and check that the downloaded image reports `OK`.
+1. Record your current firmware, network settings and controller profile. For a thermostat already running this fork with gzip support, take **`wthermostat-<version>.bin.gz`** and `SHA256SUMS` from the same [workflow artifact](#get-the-firmware). Use the raw `.bin` if the installed bootloader’s gzip support is unknown. Run `sha256sum --ignore-missing -c SHA256SUMS` and check that the image reports `OK`. A local build has no `SHA256SUMS`.
 2. Open **Firmware Update** in the device's web interface, compare the file size with **Maximum OTA upload** and upload the file as downloaded. Keep the thermostat powered through the reboot.
 3. Reopen the device, check the version on **Info**, then check the clock, stored programs and MQTT availability. Recognized legacy layouts migrate on a normal upgrade. AP fallback is enabled once on migration and subsequently follows your saved choice.
 
-Use the **minimal** image as a temporary bridge if the normal BIN is too large and the installed updater cannot use the compressed image. Upload the normal firmware immediately afterwards to restore thermostat communication, MQTT and the clock. The compressed and raw files install the same firmware. The upload limit applies to the file transferred. ELF/MAP symbols are for diagnosis. An interruption while the bootloader installs firmware can require serial recovery. [Firmware downloads](https://github.com/labodj/WThermostatBeca-labo/releases/latest) · [Flashing and recovery](Flashing.md)
+### Upgrade from 1.20.beta1-jrs or 1.20.titiviking
+
+1. **Check the MQTT server name.** If it starts with four digits, such as `2024nas.local`, do not upgrade: the old layout cannot be recognized and settings would be lost. IP addresses are safe.
+2. Write down all settings, including passwords, and keep the 1.20 `.bin`.
+3. Upload the raw **`.bin`** on the 1.20 firmware update page. **Never use the minimal image as a bridge here. It drops the thermostat settings.**
+4. Sign in as `admin` with your Wi-Fi password and compare the settings with your notes.
+
+Going back means installing the old `.bin` and entering all settings again, because 1.20 cannot read the migrated ones.
+
+### Size limits and recovery
+
+For other installed versions, use the **minimal** image as a temporary bridge if the normal BIN is too large and the installed updater cannot use the compressed image. Upload the normal firmware immediately afterwards to restore thermostat communication, MQTT and the clock. The compressed and raw files install the same firmware. The upload limit applies to the file transferred. ELF/MAP symbols are for diagnosis. An interruption while the bootloader installs firmware can require serial recovery. [Get the firmware](#get-the-firmware) · [Flashing and recovery](Flashing.md)
 
 <details>
 <summary>Command-line upload and recovery after a lost response</summary>
@@ -50,7 +82,7 @@ Use the **minimal** image as a temporary bridge if the normal BIN is too large a
 From the repository root, substitute the thermostat address and the verified release file. The uploader prompts for the Wi-Fi password if administrator login is enabled.
 
 ```sh
-python pio/espupload.py -u 192.0.2.10 -f wthermostat-1.28.6.bin.gz --timeout 120
+python pio/espupload.py -u 192.0.2.10 -f wthermostat-1.28.6-titiviking.1.bin.gz --timeout 120
 ```
 
 The uploader checks the 1 MiB DOUT image headers, length and Arduino firmware CRC before connecting. For gzip it also verifies that the file contains one complete member. Custom images without the matching layout or CRC are rejected. The current receiver checks the expanded size declared by gzip and waits for the complete HTTP request. It also checks the transfer digest supplied by the CLI. Older receivers may ignore this digest. A browser upload does not supply it. Keep verifying the release checksum before either method.
@@ -80,13 +112,25 @@ Open `/config` on the thermostat. Drag the dial and release to send a target, or
 
 </details>
 
+## Temperature calibration
+
+Use this if the thermostat's reading differs from a thermometer you trust. The offset is added to the measured room temperature. If the panel shows 17.0 °C and the room is 16.5 °C, enter **−0.5**.
+
+- Open **Temperature calibration** on the thermostat, use **Temperature offset** in Home Assistant or publish `temperatureOffset` over MQTT. It takes effect without a restart.
+- Your targets and weekly schedule keep their values. The panel receives them corrected.
+- **The panel's own display stays uncorrected.** With −0.5 °C it shows 0.5 °C more than the browser and Home Assistant, for both the room and the target.
+- Remote panel targets stay within 5–35 °C on a BHT. With +2 °C the lowest target you can set is therefore 7 °C.
+- The floor probe and the ECO target are not corrected.
+
+[Calibration details and refused changes](Configuration.md#temperature-calibration)
+
 ## Home Assistant
 
 1. Connect the thermostat and Home Assistant's MQTT integration to the same broker.
 2. Enable MQTT and Home Assistant discovery in **Network Configuration**. Use discovery prefix `homeassistant` and Birth topic `homeassistant/status` with payload `online`.
-3. Open **Settings → Devices & services → MQTT**. BHT heating profiles offer `off`, `heat` and `auto`. BAC profiles offer `off`, `heat`, `cool` and `fan_only`, with scheduling exposed as a preset. Both profiles expose the keypad lock. BHT adds floor temperature when the external probe is enabled. [MQTT integration](https://www.home-assistant.io/integrations/mqtt/) · [Device configuration](Configuration.md)
+3. Open **Settings → Devices & services → MQTT**. BHT heating profiles offer `off`, `heat` and `auto`. BAC profiles offer `off`, `heat`, `cool` and `fan_only`, with scheduling exposed as a preset. Both profiles expose the keypad lock and the temperature offset. BHT adds floor temperature when the external probe is enabled. [MQTT integration](https://www.home-assistant.io/integrations/mqtt/) · [Device configuration](Configuration.md)
 
-A BHT without a floor probe has **six enabled entities** by default. They are the thermostat, room temperature, keypad lock, **Resume schedule at next period**, Wi-Fi signal and IP address. Three opt-in diagnostics show MCU connection, ESP reset reason and free heap. Check [availability and MQTT messages](Configuration.md#home-assistant-entities-and-messages) if the network is up but the thermostat is unavailable.
+A BHT without a floor probe has **seven enabled entities** by default. They are the thermostat, room temperature, temperature offset, keypad lock, **Resume schedule at next period**, Wi-Fi signal and IP address. Three opt-in diagnostics show MCU connection, ESP reset reason and free heap. Check [availability and MQTT messages](Configuration.md#home-assistant-entities-and-messages) if the network is up but the thermostat is unavailable.
 
 ## Administration and security
 
@@ -122,6 +166,8 @@ Publish an empty payload to `home/room/cmnd/things/thermostat/properties` and su
 
 The device checks the entire JSON object before calling a setter. Repeated keys, unknown or read-only fields and conflicting instructions are rejected. For example, on BHT, `{"mode":"auto","targetTemperature":21}` asks both to follow the schedule and to set a manual hold. Send the one you intend. To leave ECO and set a manual target in one request, use `{"ecoMode":false,"targetTemperature":21}`. Field order has no effect on that choice.
 
+`{"temperatureOffset":-0.5}` sets the calibration. Send it on its own: combined with a climate or keypad lock command the whole object is rejected.
+
 Validation cannot make a sequence of UART commands atomic. A lost reply triggers a state query, never a repeated control command. Check the reported values after an interruption.
 
 Schedule groups `w`, `a` and `u` each contain six periods. A partial update such as `{"w1h":"06:00","w1t":20.0}` changes one entry. Times must stay in order. A final period at `00:00` carries through midnight to the next day's first period. Programs become available after the controller reports them.
@@ -138,8 +184,8 @@ Read `GET /things/thermostat` to discover properties and ranges for your profile
 The validated host is Linux x86_64 with Python 3.14, g++ with 32-bit multilib, and Node.js for browser-script checks. The repository includes WAdapter and pins the ESP8266 toolchain and networking libraries.
 
 ```sh
-git clone https://github.com/labodj/WThermostatBeca-labo.git
-cd WThermostatBeca-labo
+git clone https://github.com/titiviking/WThermostatBeca.git
+cd WThermostatBeca
 python3.14 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements-native-test.txt
@@ -159,4 +205,10 @@ For a private build, set `appversion` under `[common]` in your local `platformio
 
 ## Reporting a problem
 
-Include the firmware version, thermostat model, Wi-Fi module, selected profile and what you observed on the panel, web interface or MQTT. Remove credentials from logs and screenshots. [Open an issue](https://github.com/labodj/WThermostatBeca-labo/issues)
+Include the firmware version, thermostat model, Wi-Fi module, selected profile and what you observed on the panel, web interface or MQTT. Remove credentials from logs and screenshots.
+
+This fork has no issue tracker. Report a problem to [WThermostat-Labo](https://github.com/labodj/WThermostatBeca-labo/issues) only if it also occurs with the unmodified Labo firmware. Calibration and the 1.20 settings migration exist only here.
+
+## Credits
+
+[Klaus Ahrenberg](https://github.com/klausahrenberg/WThermostatBeca) wrote the original firmware, [fashberg](https://github.com/fashberg/WThermostatBeca) extended it and [labodj](https://github.com/labodj/WThermostatBeca-labo) maintains WThermostat-Labo, the base of this fork. The calibration idea comes from EECSB and the mDNS name from gabrielemur and GianlucaCollot.

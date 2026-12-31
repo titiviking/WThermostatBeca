@@ -83,6 +83,25 @@ Open **Weekly schedule** on Home to jump to the next effective period. Each of t
   <img src="docs/images/interface/schedules.webp" width="696" alt="Weekly schedule for days 1–5, with a 24-hour temperature profile and six editable start times and targets">
 </picture>
 
+### Temperature calibration
+
+The offset is added to the measured room temperature: **displayed temperature = panel reading + offset**. Enter a negative value if the thermostat reads too high. It is 0 after an upgrade. The range is −5 to +5 °C in steps of the configured temperature precision.
+
+Change it on the **Temperature calibration** page, with **Temperature offset** in Home Assistant, or by publishing a number such as `-0.5` to `<base>/cmnd/things/thermostat/properties/temperatureOffset`. No restart is needed.
+
+| Mode | What the ESP sends to the panel after a change |
+| --- | --- |
+| Manual | The corrected weekly program and the corrected target |
+| Schedule or ECO | The corrected weekly program only. A target command could end that mode |
+
+- The panel's display stays uncorrected, for both the room temperature and the target.
+- Remote panel targets stay within 5–35 °C on BHT and 10–35 °C on BAC, so an offset moves the range you can select. A program temperature raised to that limit is not lowered again when you remove the offset.
+- The ECO target is an installer setting and the floor probe is a separate sensor. Neither is corrected.
+- A change is refused while the panel is not ready, its program has not arrived or another command awaits confirmation. The page then reports that nothing was saved. Try again shortly.
+- A JSON command cannot combine `temperatureOffset` with a climate or keypad lock command.
+
+**Info** lists a nonzero offset. The panel has its own compensation in whole degrees, which also corrects its display. With the thermostat off, hold the menu and clock keys for five seconds and choose code 1. Both corrections add up, so use one of them. [BHT manual](docs/BHT-002-Manual-long.pdf)
+
 ### Resync thermostat
 
 **Resync thermostat** in Home or **Live WebLog** opens a confirmation page. It restarts communication with the thermostat controller and requests its current state. It preserves the ESP8266 uptime, Wi-Fi, MQTT, thermostat settings and schedules. **Cancel** returns Home without starting the operation. Only **Confirm resync** submits the action.
@@ -149,7 +168,7 @@ Allow about a minute for this recovery, then check **Info** again. A brief inter
 * Back up these values before downgrading: firmware without this extension cannot preserve values longer than its original field limits.
 * To change the MQTT password, uncheck **Keep saved MQTT password** and enter the new value. Leave it checked to preserve the saved password; no placeholder value is used as a password command.
 * Enable **Home Assistant discovery** if you use Home Assistant. The ESP publishes retained configuration after MQTT reconnects and after the [default Home Assistant birth message](https://www.home-assistant.io/integrations/mqtt/#birth-and-last-will-messages) (`online` on `homeassistant/status`). Repeated requests during the 1–3 second delay share one reply. The ESP schedules a state refresh one second after the last successful discovery write. Failed discovery attempts use increasing delays up to 30 seconds.
-* On reconnect the ESP announces controller availability before reporting itself online. The climate entity, room and floor temperatures and both switches require the ESP and the controller. Network diagnostics only need the ESP. A refused MQTT login starts a five-minute retry delay that survives Wi-Fi interruptions.
+* On reconnect the ESP announces controller availability before reporting itself online. The climate entity, room and floor temperatures, temperature offset and both switches require the ESP and the controller. Network diagnostics only need the ESP. A refused MQTT login starts a five-minute retry delay that survives Wi-Fi interruptions.
 * **Keypad lock** controls the physical panel. **Resume schedule at next period**, under **Configuration** on the MQTT device page, controls whether a manual hold returns to the program at the next period. The Home page and Home Assistant share this setting. Sending its current value again leaves flash untouched.
 * Changing thermostat settings or the MQTT base topic updates the existing entities in place. If you rename the host, move brokers or disable discovery, keep the original broker connected and writable during the save so the thermostat can retire its old discovery topics. If it was offline, clear the old retained `homeassistant/<component>/<old_id>/config` topics on that broker with an empty retained payload. Use the exact topics for that thermostat.
 * Select **Also publish each property separately** if another client needs single-value topics. Home Assistant works with this option off.
@@ -157,12 +176,13 @@ Allow about a minute for this recovery, then check **Info** again. A brief inter
 
 ### Home Assistant entities and messages
 
-A BHT without a floor probe has six enabled entities by default. Keep the same device name and unique IDs to preserve entity history. Existing user choices about enabled entities remain in the Home Assistant registry.
+A BHT without a floor probe has seven enabled entities by default. Keep the same device name and unique IDs to preserve entity history. Existing user choices about enabled entities remain in the Home Assistant registry.
 
 | Entity | Source below the MQTT base topic | What it tells you |
 | --- | --- | --- |
 | Climate, room temperature | `stat/things/thermostat/properties` | BHT has Off, Heat and Auto. BAC has Off, Heat, Cool and Fan only, with scheduling as a preset. ECO appears as Away. |
 | Keypad lock, resume schedule | Same thermostat state | Physical keypad and saved manual-hold behavior |
+| Temperature offset | Same thermostat state | [Calibration](#temperature-calibration) added to the room temperature, −5 to +5 °C |
 | Optional floor temperature | Same thermostat state | BHT with floor reporting enabled |
 | Wi-Fi RSSI, IP address | `stat/things/network/properties` | Network status |
 | MCU connection | `tele/mcu` | Controller readiness even when climate is unavailable |
@@ -179,6 +199,7 @@ After a broker restart without persistence, Home Assistant can briefly show cach
 * After you select **Save config and reboot**, the thermostat restarts and tries to join the configured network.
 * Now you have to find out the IP-Address of the device.
   * Try to open `http://<hostname>.<domainname>/` - if your router (DHCP+DNS) supports it. The Hostname is what you have configured before
+  * With WebThings enabled, try `http://<device-name>.local/`. The name is in lower case, with a hyphen in place of other characters
   * Alternative: Connect to your router and check for the thermostat in Hostlist or check your DHCP-Server leases table
   * Alternative: After restart, the thermostat sends MQTT messages to topics 'devices/thermostat', 'devices/clock' and 'devices/logging' to let you know the IP and MQTT topic of the device. The json messages are looking like:
 
@@ -249,7 +270,7 @@ The BHT installer menu can raise the panel maximum to 45 °C. A BAC-1000 panel c
 
 The ESP checks all three groups of a reported program before replacing the previous one. Starts within each group can coincide. A final 00:00 can represent midnight at the end of that day. Earlier out-of-order starts leave the last confirmed program in use.
 
-Sensor selection, calibration, protection thresholds and panel temperature limits are installer settings. The available serial captures establish no writable data points for these settings. Check their actual values on the panel. On the tested BHT-6000 Round, toggling installer option A changed the ECO boolean `0x05`. With A enabled and economy temperature B set to 19 °C, the only target reported by the MCU was the 18.5 °C manual target on `0x02`. The ESP displayed its heating ECO estimate of 20 °C. The firmware also uses an estimate of 26 °C for cooling. [BHT installer menu](docs/BHT-002-Manual-long.pdf) · [BAC installer menu](docs/BAC-1000-Manual.pdf)
+Sensor selection, the panel's own temperature compensation, protection thresholds and panel temperature limits are installer settings. The available serial captures establish no writable data points for these settings. Check their actual values on the panel. On the tested BHT-6000 Round, toggling installer option A changed the ECO boolean `0x05`. With A enabled and economy temperature B set to 19 °C, the only target reported by the MCU was the 18.5 °C manual target on `0x02`. The ESP displayed its heating ECO estimate of 20 °C. The firmware also uses an estimate of 26 °C for cooling. [BHT installer menu](docs/BHT-002-Manual-long.pdf) · [BAC installer menu](docs/BAC-1000-Manual.pdf)
 
 ### Capture UART on an installed thermostat
 
