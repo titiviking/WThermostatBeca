@@ -2,6 +2,7 @@
 #define W_COLOR_PROPERTY_H
 
 #include "WProperty.h"
+#include <new>
 
 
 const char* ATTYPE_COLOR PROGMEM = "ColorProperty";
@@ -9,7 +10,7 @@ const char* ATTYPE_COLOR PROGMEM = "ColorProperty";
 class WColorProperty: public WProperty {
 public:
 	WColorProperty(const char* id, const char* title, byte red, byte green, byte blue)
-	: WProperty(id, title, STRING, 7) {
+	: WProperty(id, title, STRING, 7), changeValue(false), red(0), green(0), blue(0) {
 		this->atType = ATTYPE_COLOR;
 		this->setRGB(red, green, blue);
 		this->changeValue = false;
@@ -27,85 +28,87 @@ public:
 		return this->blue;
 	}
 
-	void setRGB(byte red, byte green, byte blue) {
-		if ((this->red != red) || (this->green != green) || (this->blue != blue)) {
-			this->red = red;
-			this->green = green;
-			this->blue = blue;
-			const char* rgbString = createRGBString();
-			this->changeValue = true;
-			setString(rgbString);
-			this->changeValue = false;
-			delete rgbString;
+    void setRGB(byte red, byte green, byte blue) {
+        if (this->red == red && this->green == green && this->blue == blue &&
+            !isNull() && isHexColor(getValue().string)) return;
+        this->red = red;
+        this->green = green;
+        this->blue = blue;
+        char text[8];
+        formatRGB(text);
+        this->changeValue = true;
+        setString(text);
+        this->changeValue = false;
+    }
+
+    const char* createRGBString() {
+        // Legacy API: the caller owns the returned array.
+        char* text = new (std::nothrow) char[8];
+        if (text) formatRGB(text);
+        return text;
+    }
+
+    void parseRGBString() {
+        const char* text = c_str();
+        if (!isHexColor(text)) return;
+        const unsigned long rgb = strtoul(text + 1, nullptr, 16);
+        red = static_cast<byte>(rgb >> 16U);
+        green = static_cast<byte>(rgb >> 8U);
+        blue = static_cast<byte>(rgb);
+    }
+
+    bool isValidValue(const String& value) override {
+        if (value.startsWith("#")) return value.length() == 7 && isHexColor(value.c_str());
+		if (!value.startsWith("rgb(") || !value.endsWith(")")) return false;
+		const char* cursor = value.c_str() + 4;
+		for (unsigned i = 0; i < 3; ++i) {
+			if (!isdigit(static_cast<unsigned char>(*cursor))) return false;
+			char* end;
+			errno = 0;
+			const long component = strtol(cursor, &end, 10);
+			if (errno || component > 255 || *end != (i < 2 ? ',' : ')')) return false;
+			cursor = end + 1;
 		}
+		return *cursor == 0;
 	}
 
-	const char* createRGBString() {
-		WStringStream result(7);
-		result.print("#");
-		char buffer[2];
-		itoa(red, buffer, 16);
-		if (red < 0x10) result.print("0");
-		result.print(buffer);
-		itoa(green, buffer, 16);
-		if (green < 0x10) result.print("0");
-		result.print(buffer);
-		itoa(blue, buffer, 16);
-		if (blue < 0x10) result.print("0");
-		result.print(buffer);
-		return result.c_str();
-	}
-
-	void parseRGBString() {
-		char buffer[3];
-		buffer[2] = '\0';
-		buffer[0] = c_str()[1];
-		buffer[1] = c_str()[2];
-		this->red = strtol(buffer, NULL, 16);
-		buffer[0] = c_str()[3];
-		buffer[1] = c_str()[4];
-		this->green = strtol(buffer, NULL, 16);
-		buffer[0] = c_str()[5];
-		buffer[1] = c_str()[6];
-		this->blue = strtol(buffer, NULL, 16);
-	}
-
-	bool parse(String value) {
-		if ((!isReadOnly()) && (value != nullptr)) {
-			if ((value.startsWith("#")) && (value.length() == 7)) {
-				setString(value.c_str());
-				return true;
-			} else if ((value.startsWith("rgb(")) && (value.endsWith(")"))) {
-				value = value.substring(4, value.length() - 1);
-				int theComma;
-				//red
-				byte red = 0;
-				if ((theComma = value.indexOf(",")) > -1) {
-					red = value.substring(0, theComma).toInt();
-					value = value.substring(theComma + 1);
-				}
-				//green
-				byte green = 0;
-				if ((theComma = value.indexOf(",")) > -1) {
-					green = value.substring(0, theComma).toInt();
-					value = value.substring(theComma + 1);
-				}
-				//blue
-				byte blue = value.toInt();
-				setRGB(red, green, blue);
+	bool parse(const String& value) override {
+		if (!canParse(value)) return false;
+		if (value.startsWith("#")) {
+			setString(value.c_str());
+		} else {
+			byte components[3];
+			const char* cursor = value.c_str() + 4;
+			for (unsigned i = 0; i < 3; ++i) {
+				char* end;
+				components[i] = static_cast<byte>(strtol(cursor, &end, 10));
+				cursor = end + 1;
 			}
+			setRGB(components[0], components[1], components[2]);
 		}
-		return false;
+		return true;
 	}
 
 
 protected:
-	virtual void valueChanged() {
+	virtual void valueChanged() override {
 		if (!changeValue) {
 			parseRGBString();
 		}
 	}
 private:
+    static bool isHexColor(const char* text) {
+        if (!text || *text != '#') return false;
+        for (unsigned i = 1; i <= 6; ++i)
+            if (!isxdigit(static_cast<unsigned char>(text[i]))) return false;
+        return text[7] == 0;
+    }
+
+    void formatRGB(char* text) const {
+        snprintf(text, 8, "#%02x%02x%02x", static_cast<unsigned>(red),
+                 static_cast<unsigned>(green), static_cast<unsigned>(blue));
+    }
+
 	bool changeValue;
 	byte red, green, blue;
 };

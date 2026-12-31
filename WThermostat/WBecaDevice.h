@@ -1,47 +1,43 @@
 #ifndef BECAMCU_H
 #define	BECAMCU_H 
 
+#include <initializer_list>
+#include <utility>
 #include "Arduino.h"
 #include <ESP8266WiFi.h>
 #include <EEPROM.h>
 #include "../lib/WAdapter/WAdapter/WDevice.h"
+#include "../lib/WAdapter/WAdapter/WHeatingCoolingProperty.h"
 #include "../lib/WAdapter/WAdapter/WPage.h"
+#include "WCalibration.h"
 #include "WClock.h"
+#include "WMcuWrites.h"
+#include "WPanelReports.h"
+#include "WSchedule.h"
 
 const static char HTTP_CONFIG_SCHTAB_HEAD[]         PROGMEM = R"=====(
-	<h2>Schedules</h2>
-	<table class="settingstable">
-		<thead><tr>
-		<th>Period</th>
-		<th>Workday/Days 1-5</th>
-		<th>Saturday/Day 6</th>
-		<th>Sunday/Day 7</th>
-		</tr></thead>
-	<tbody>
+	<input type="hidden" name="baseline" value="%s"><div class="schedules" data-day="%d" data-minute="%d" data-offset="%u" data-min="%s" data-max="%s">
 )=====";
 const static char HTTP_CONFIG_SCHTAB_TD[]         PROGMEM = R"=====(
-	<td>
-		Time: <input type="text" name="%c%ch" value="%s">
-		Temp: <input type="text" name="%c%ct" value="%s">
-	</td>
+	<label>Time<input type="time" name="%c%ch" value="%s" required></label>
+	<label>Temperature (&deg;C)<input type="number" name="%c%ct" min="%s" max="%s" step="%s" value="%s" required></label>
 )=====";
 const static char HTTP_CONFIG_SCHTAB_FOOT[]         PROGMEM = R"=====(
-	</tbody></table>
+	</div><script defer src="/program.js?d4-%s"></script>
 )=====";
 
 // see https://www.home-assistant.io/docs/mqtt/discovery/ 
 // and https://www.home-assistant.io/integrations/climate.mqtt/
 // LWT = Last Will & Testament
-const static char MQTT_HASS_AUTODISCOVERY_CLIMATE[]         PROGMEM = R"=====(
+static const char DISCOVERY_CLIMATE[] PROGMEM = R"=====(
 {
-"name":"%s",
+"name":null,
 "unique_id": "%s",
-"dev":{"ids":["%s"],"name":"%s","mdl":"%s","sw":"%s","mf":"WThermostatBeca"},
+"o":{"name":"WThermostatBeca","sw":"%s","url":"https://github.com/labodj/WThermostatBeca-labo"},
+"dev":{"ids":["%s"],"name":"%s","mdl":"%s","sw":"%s","mf":"WThermostatBeca","cu":"http://%s/config/"},
 "~": "%s",
-"avty_t":"~/tele/LWT",
-"pl_avail":"Online",
-"pl_not_avail":"Offline",
-"act_t":"~/stat/things/thermostat/properties",
+)=====";
+static const char DISCOVERY_CLIMATE_STATE[] PROGMEM = R"=====("act_t":"~/stat/things/thermostat/properties",
 "act_tpl":"{{value_json.action}}",
 "mode_cmd_t":"~/cmnd/things/thermostat/properties/mode",
 "mode_stat_t":"~/stat/things/thermostat/properties",
@@ -51,105 +47,107 @@ const static char MQTT_HASS_AUTODISCOVERY_CLIMATE[]         PROGMEM = R"=====(
 "temp_stat_tpl":"{{value_json.targetTemperature}}",
 "curr_temp_t":"~/stat/things/thermostat/properties",
 "curr_temp_tpl":"{{value_json.temperature}}",
-"pl_on":true,
-"pl_off":false,
-"min_temp":"10",
-"max_temp":"35",
-"temp_step":"%s",
+"pr_mode_cmd_t":"~/cmnd/things/thermostat/properties/preset",
+"pr_mode_stat_t":"~/stat/things/thermostat/properties",
+"pr_mode_val_tpl":"{{value_json.preset}}",
+)=====";
+static const char DISCOVERY_HEAT[] PROGMEM = R"=====("pr_modes":["away"],
+"min_temp":5,
+"max_temp":35,
+"temperature_unit":"C",
+"precision":%s,
+"temp_step":%s,
 "modes":["heat","auto","off"]
 }
 )=====";
-const static char MQTT_HASS_AUTODISCOVERY_AIRCO[]         PROGMEM = R"=====(
-{
-"name":"%s",
-"unique_id": "%s",
-"dev":{"ids":["%s"],"name":"%s","mdl":"%s","sw":"%s","mf":"WThermostatBeca"},
-"~": "%s",
-"avty_t":"~/tele/LWT",
-"pl_avail":"Online",
-"pl_not_avail":"Offline",
-"act_t":"~/stat/things/thermostat/properties",
-"act_tpl":"{{value_json.action}}",
-"mode_cmd_t":"~/cmnd/things/thermostat/properties/mode",
-"mode_stat_t":"~/stat/things/thermostat/properties",
-"mode_stat_tpl":"{{value_json.mode}}",
-"temp_cmd_t":"~/cmnd/things/thermostat/properties/targetTemperature",
-"temp_stat_t":"~/stat/things/thermostat/properties",
-"temp_stat_tpl":"{{value_json.targetTemperature}}",
-"curr_temp_t":"~/stat/things/thermostat/properties",
-"curr_temp_tpl":"{{value_json.temperature}}",
-"fan_mode_cmd_t":"~/cmnd/things/thermostat/properties/fanMode",
+static const char DISCOVERY_FAN_COIL[] PROGMEM = R"=====("fan_mode_cmd_t":"~/cmnd/things/thermostat/properties/fanMode",
 "fan_mode_stat_t":"~/stat/things/thermostat/properties",
 "fan_mode_stat_tpl":"{{value_json.fanMode}}",
-"hold_cmd_t":"~/cmnd/things/thermostat/properties/holdState",
-"hold_stat_t":"~/stat/things/thermostat/properties",
-"hold_stat_tpl":"{{value_json.holdState}}",
-"hold_modes":["scheduler","manual","eco"],
-"pl_on":true,
-"pl_off":false,
-"min_temp":"10",
-"max_temp":"35",
-"temp_step":"%s",
+"fan_modes":["auto","low","medium","high"],
+"pr_modes":["away", "scheduler"],
+"min_temp":10,
+"max_temp":35,
+"temperature_unit":"C",
+"precision":%s,
+"temp_step":%s,
 "modes":["heat","cool","fan_only","off"]
 }
 )=====";
-const static char MQTT_HASS_AUTODISCOVERY_SENSOR[]         PROGMEM = R"=====(
-{
-"name":"%s Temperature",
+static const char DISCOVERY_ENTITY[] PROGMEM = R"=====({
+"name":"%s",
 "unique_id":"%s",
-"device_class":"temperature",
+"o":{"name":"WThermostatBeca","sw":"%s","url":"https://github.com/labodj/WThermostatBeca-labo"},
 "dev":{"ids":["%s"]},
 "~":"%s",
+)=====";
+static const char DISCOVERY_MCU_AVAILABLE[] PROGMEM = R"=====("avty_mode":"all",
+"avty":[{"topic":"~/tele/LWT","pl_avail":"Online","pl_not_avail":"Offline"},
+        {"topic":"~/tele/mcu","pl_avail":"Online","pl_not_avail":"Offline"}],
+)=====";
+static const char DISCOVERY_WIFI_AVAILABLE[] PROGMEM = R"=====("avty_t":"~/tele/LWT","pl_avail":"Online","pl_not_avail":"Offline",
+)=====";
+static constexpr char DISCOVERY_LOCK_ICON[] PROGMEM = "\"icon\":\"mdi:lock\",";
+static constexpr char DISCOVERY_CONFIG[] PROGMEM = "\"entity_category\":\"config\",";
+static const char DISCOVERY_SWITCH[] PROGMEM = R"=====("cmd_t":"~/cmnd/things/thermostat/properties/%s",
+"stat_t":"~/stat/things/thermostat/properties",
+"val_tpl":"{{value_json.%s | lower}}",
+"pl_on":"true","pl_off":"false"
+})=====";
+// The offset can only move by whole panel steps.
+static const char DISCOVERY_CALIBRATION[] PROGMEM = R"=====("entity_category":"config",
+"icon":"mdi:thermometer-check",
+"cmd_t":"~/cmnd/things/thermostat/properties/temperatureOffset",
+"stat_t":"~/stat/things/thermostat/properties",
+"val_tpl":"{{value_json.temperatureOffset}}",
+"min":-5,"max":5,"step":%s,"mode":"box",
+"unit_of_measurement":"°C"
+})=====";
+static const char DISCOVERY_SENSOR[] PROGMEM = R"=====("device_class":"temperature",
+"state_class":"measurement",
 "stat_t":"~/stat/things/thermostat/properties",
 "val_tpl":"{{value_json.temperature}}",
 "unit_of_measurement":"°C"
-}
-)=====";
-const static char MQTT_HASS_AUTODISCOVERY_SENSORFLOOR[]         PROGMEM = R"=====(
-{
-"name":"%s Temperature Floor",
-"unique_id":"%s",
-"device_class":"temperature",
-"dev":{"ids":["%s"]},
-"~":"%s",
+})=====";
+static const char DISCOVERY_SENSORFLOOR[] PROGMEM = R"=====("device_class":"temperature",
+"state_class":"measurement",
 "stat_t":"~/stat/things/thermostat/properties",
 "val_tpl":"{{value_json.floorTemperature}}",
 "unit_of_measurement":"°C"
-}
-)=====";
-const static char MQTT_HASS_AUTODISCOVERY_SENSORRSSI[]         PROGMEM = R"=====(
-{
-"name":"%s WiFi RSSI",
-"unique_id":"%s",
-"device_class":"signal_strength",
-"dev":{"ids":["%s"]},
-"~":"%s",
+})=====";
+static const char DISCOVERY_SENSORRSSI[] PROGMEM = R"=====("device_class":"signal_strength",
+"state_class":"measurement",
+"entity_category":"diagnostic",
 "stat_t":"~/stat/things/network/properties",
 "val_tpl":"{{value_json.rssi}}",
 "unit_of_measurement":"dBm"
-}
+})=====";
+static const char DISCOVERY_SENSORIP[] PROGMEM = R"=====("entity_category":"diagnostic",
+"stat_t":"~/stat/things/network/properties",
+"val_tpl":"{{value_json.ip}}",
+"icon":"mdi:ip-network"
+})=====";
+static const char DISCOVERY_DIAGNOSTIC[] PROGMEM = R"=====("entity_category":"diagnostic","enabled_by_default":false,
 )=====";
-
-const static char PAGE_BECA_JS[]           PROGMEM = R"=====(
-TODO
-)=====";
+static const char DISCOVERY_MCU[] PROGMEM = R"=====("device_class":"connectivity",
+"stat_t":"~/tele/mcu","pl_on":"Online","pl_off":"Offline"})=====";
+static const char DISCOVERY_RESET[] PROGMEM = R"=====("stat_t":"~/stat/things/network/properties",
+"val_tpl":"{{value_json.resetReason}}"})=====";
+static const char DISCOVERY_HEAP[] PROGMEM = R"=====("stat_t":"~/stat/things/network/properties",
+"val_tpl":"{{value_json.freeHeap}}","device_class":"data_size","state_class":"measurement","unit_of_measurement":"B"})=====";
 
 #define COUNT_DEVICE_MODELS 2
 #define MODEL_BHT_002_GBLW 0
 #define MODEL_BAC_002_ALW 1
 #define HEARTBEAT_INTERVAL 10000
 #define MINIMUM_INTERVAL 2000
-#define STATE_COMPLETE 5
+#define STATE_COMPLETE 6
 #define PIN_STATE_HEATING_RELAY 5
 #define PIN_STATE_COOLING_RELAY 4
-#define ECOMODETEMP 20.0
-#define ECOMODETEMP_COOL 26.0
 // tuya doc says local time seconds is from 0 to 15 but this seems to be not right
 // for beca
 #define SECONDS_DIVIDER 1
 
 const unsigned char COMMAND_START[] = {0x55, 0xAA};
-const char AR_COMMAND_END = '\n';
 const String SCHEDULES = "schedules";
 const String MCUCOMMAND = "mcucommand";
 const char* SCHEDULES_MODE_OFF PROGMEM = "off";
@@ -178,6 +176,9 @@ const char* MODE_AUTO PROGMEM = "auto";
 const char* MODE_HEAT PROGMEM = "heat";
 const char* MODE_COOL PROGMEM = "cool";
 const char* MODE_FAN  PROGMEM = "fan_only";
+const char* PRESET_NONE PROGMEM = "none";
+const char* PRESET_AWAY PROGMEM = "away";
+const char* PRESET_SCHEDULER PROGMEM = "scheduler";
 const char* ACTION_OFF  PROGMEM = "off";
 const char* ACTION_COOLING  PROGMEM = "cooling";
 const char* ACTION_HEATING  PROGMEM = "heating";
@@ -191,21 +192,13 @@ const char* PROP_BECABITS1 PROGMEM = "becabits1";
 const char* PROP_BECABITS2 PROGMEM = "becabits2";
 const char* PROP_THERMOSTATMODEL PROGMEM = "thermostatModel";
 const char* PROP_SCHEDULESDAYOFFSET PROGMEM = "schedulesDayOffset";
-const char* PROP_SUPPORTHEATINGRELAY PROGMEM = "supportingHeatingRelay";
-const char* PROP_SUPPORTCOOLINGRELAY PROGMEM = "supportingCoolingRelay";
 const char* PROP_DEADZONETEMP PROGMEM = "deadzoneTemp";
 const char* PROP_BECARES1 PROGMEM = "becares1";
-const char* PROP_BECARES2 PROGMEM = "becares2";
-const char* PROP_BECARES3 PROGMEM = "becares3";
-const char* PROP_BECARES4 PROGMEM = "becares4";
 const char* PROP_BECARES5 PROGMEM = "becares5";
-const char* PROP_BECARES6 PROGMEM = "becares6";
-const char* PROP_BECARES7 PROGMEM = "becares7";
-const char* PROP_BECARES8 PROGMEM = "becares8";
-const char* PROP_SWITCHBACKTOAUTO PROGMEM = "switchBackToAuto";
+static constexpr char PROP_SWITCHBACKTOAUTO[] = "switchBackToAuto";
 const char* TITL_SWITCHBACKTOAUTO PROGMEM = "switch Back from Manual to Auto at next Schedule";
-const char* PROP_FLOORSENSOR PROGMEM = "floorSensor";
-const char* PROP_PRECISION PROGMEM = "precision";
+static constexpr char PROP_TEMPERATUREOFFSET[] = "temperatureOffset";
+const char* TITL_TEMPERATUREOFFSET PROGMEM = "Temperature offset";
 const char* PROP_ACTUALTEMPERATURE PROGMEM = "temperature";
 const char* TITL_ACTUALTEMPERATURE PROGMEM = "Actual";
 const char* PROP_TARGETTEMPERATURE PROGMEM = "targetTemperature";
@@ -227,6 +220,8 @@ const char* PROP_FANMODE PROGMEM = "fanMode";
 const char* TITL_FANMODE PROGMEM = "Fan";
 const char* PROP_MODE PROGMEM = "mode";
 const char* TITL_MODE PROGMEM = "Mode";
+const char* PROP_PRESET PROGMEM = "preset";
+const char* TITL_PRESET PROGMEM = "Preset";
 const char* PROP_ACTION PROGMEM = "action";
 const char* TITL_ACTION PROGMEM = "Action";
 const char* PROP_STATE PROGMEM = "state";
@@ -236,15 +231,17 @@ const char* PROP_MCUID PROGMEM = "mcuId";
 const char* ATTYPE_SCHEDULESMODE PROGMEM = "ThermostatSchedulesModeProperty";
 const char* ATTYPE_HOLDSTATE PROGMEM = "ThermostatHoldStateProperty";
 const char* ATTYPE_MODE PROGMEM = "ThermostatModeProperty";
+const char* ATTYPE_PRESET PROGMEM = "ThermostatPresetProperty";
 const char* ATTYPE_FANMODE PROGMEM = "FanModeProperty";
 const char* ATTYPE_ACTION PROGMEM = "ThermostatActionProperty";
-const char* ATTYPE_HEATINGCOOLING PROGMEM = "HeatingCoolingProperty";
 
 
 const char* ID_PAGE_SCHEDULE PROGMEM = "schedules";
 const char* TITLE_PAGE_SCHEDULE PROGMEM = "Configure Schedules";
+const char* ID_PAGE_CALIBRATION PROGMEM = "calibration";
+const char* TITLE_PAGE_CALIBRATION PROGMEM = "Temperature calibration";
 const char* ID_PAGE_REINIT PROGMEM = "reinit";
-const char* TITLE_PAGE_REINIT PROGMEM = "Reinit Thermostat";
+const char* TITLE_PAGE_REINIT PROGMEM = "Resync thermostat";
 
 const byte STORED_FLAG_BECA = 0x36;
 const char SCHEDULES_PERIODS[] = "123456";
@@ -263,7 +260,7 @@ const byte devicesWithHassAutodiscoverSupport[] = {
 	};
 
 //typedef 
-typedef enum mcuNetworkMode
+typedef enum mcuNetworkMode : uint8_t
 {
 	MCU_NETWORKMODE_SMARTCONFIG = 0x00,
 	MCU_NETWORKMODE_APCONFIG = 0x01,
@@ -279,7 +276,7 @@ public:
     typedef std::function<bool(const char*)> TCommandHandlerFunction;
 
     WBecaDevice(WNetwork* network, WClock* wClock)
-    	: WDevice(network, ID_THERMOSTAT, NAME_THERMOSTAT, network->getIdx(), DEVICE_TYPE_THERMOSTAT) {
+        : WDevice(network, ID_THERMOSTAT, NAME_THERMOSTAT, DEVICE_TYPE_THERMOSTAT) {
 		
     	this->receivingDataFromMcu = false;
     	this->schedulesChanged = false;
@@ -292,120 +289,92 @@ public:
 		this->stateNotifyInterval=60000;
 		this->onConfigurationRequest=nullptr;
 		this->onPowerButtonOn=nullptr;
-		oldActualTemperature = oldTargetTemperature = 0;
-		network->log()->trace(F("Beca start (%d)"), ESP.getMaxFreeBlockSize());
 		startMcuInitialize();
 		/* properties */
 
-		if (network->getSettingsOld()){
-			if (network->getSettingsOld()->getNetworkSettingsVersion()==NETWORKSETTINGS_PRE_FAS114){
-				network->log()->notice(F("Reading BecaDeviceSettings PRE_FAS114"));
-				network->getSettingsOld()->setByte(PROP_BECABITS1, 0x00);
-				network->getSettingsOld()->setByte(PROP_BECABITS2, 0x00);
-				network->getSettingsOld()->setByte(PROP_THERMOSTATMODEL, MODEL_BHT_002_GBLW);
-				network->getSettingsOld()->setByte(PROP_SCHEDULESDAYOFFSET, 0);
-			} else if (network->getSettingsOld()->getApplicationSettingsVersion()==network->getSettingsOld()->getApplicationSettingsCurrent()-1){
-				network->log()->notice(F("Reading BecaDeviceSettings FLAG_OPTIONS_APPLICATION -1"));
-				network->getSettingsOld()->setByte(PROP_BECABITS1, 0x00);
-				network->getSettingsOld()->setByte(PROP_BECABITS2, 0x00);
-				network->getSettingsOld()->setByte(PROP_THERMOSTATMODEL, MODEL_BHT_002_GBLW);
-				network->getSettingsOld()->setByte(PROP_SCHEDULESDAYOFFSET, 0);
-			}
-		}
+        if (auto* previous = network->getSettingsOld();
+                previous && (previous->getNetworkSettingsVersion() == NETWORKSETTINGS_PRE_FAS114 ||
+                previous->getApplicationSettingsVersion() == previous->getApplicationSettingsCurrent() - 1)) {
+            previous->setByte(PROP_BECABITS1, 0x00);
+            previous->setByte(PROP_BECABITS2, 0x00);
+            previous->setByte(PROP_THERMOSTATMODEL, MODEL_BHT_002_GBLW);
+            previous->setByte(PROP_SCHEDULESDAYOFFSET, 0);
+        }
 
-		network->log()->trace(F("Beca settings (%d)"), ESP.getMaxFreeBlockSize());
 		// read beca bits 
 		this->becaBits1 = network->getSettings()->setByte(PROP_BECABITS1,
 			(network->getSettingsOld() && network->getSettingsOld()->existsSetting(PROP_BECABITS1) ? network->getSettingsOld()->getByte(PROP_BECABITS1) : 0x00));
-		this->becaBits2 = network->getSettings()->setByte(PROP_BECABITS2,
+        // Keep the reserved byte in its original position for both layouts.
+        network->getSettings()->setByte(PROP_BECABITS2,
 			(network->getSettingsOld() && network->getSettingsOld()->existsSetting(PROP_BECABITS2) ? network->getSettingsOld()->getByte(PROP_BECABITS2) : 0x00));
 		// Split mqtt setting into bits - so we keep settings storage compatibility
 		if (this->becaBits1->getByte() == 0xFF) this->becaBits1->setByte(BECABITS1_RELAY_HEAT); // compatibility
-
-		// Heating Relay and State property
-		this->supportingHeatingRelay = new WProperty(PROP_SUPPORTHEATINGRELAY, nullptr, BOOLEAN);
-		this->supportingHeatingRelay->setBoolean(this->becaBits1->getByte() & BECABITS1_RELAY_HEAT);
-		this->supportingCoolingRelay = new WProperty(PROP_SUPPORTCOOLINGRELAY, nullptr, BOOLEAN);
-		this->supportingCoolingRelay->setBoolean(this->becaBits1->getByte() & BECABITS1_RELAY_COOL);
-
-		if (this->supportingHeatingRelay->getBoolean() && this->supportingCoolingRelay->getBoolean()) {
-			this->supportingCoolingRelay->setBoolean(false);
-		}
 
 		this->deadzoneTemp = network->getSettings()->setByte(PROP_DEADZONETEMP, 1);
 		this->deadzoneTemp->setByte(constrain(this->deadzoneTemp->getByte(), 1, 5));
 
 
-		// some reserved Bytes
-		network->getSettings()->setByte(PROP_BECARES1, 255);
-		network->getSettings()->setByte(PROP_BECARES2, 255);
-		network->getSettings()->setByte(PROP_BECARES3, 255);
-		network->getSettings()->setByte(PROP_BECARES4, 255);
-		network->getSettings()->setByte(PROP_BECARES5, 255);
-		network->getSettings()->setByte(PROP_BECARES6, 255);
-		network->getSettings()->setByte(PROP_BECARES7, 255);
-		network->getSettings()->setByte(PROP_BECARES8, 255);
+		// Preserve all eight legacy bytes without allocating a property per byte.
+		// The first word holds the calibration. Its place and size are unchanged.
+		this->storedCalibration = network->getSettings()->setUnsignedLong(PROP_BECARES1, UINT32_MAX);
+		network->getSettings()->setUnsignedLong(PROP_BECARES5, UINT32_MAX);
 		
 
-		network->log()->trace(F("Beca settings switchBackToAuto (%d)"), ESP.getMaxFreeBlockSize());
 		// switch back property
 		this->switchBackToAuto = new WProperty(PROP_SWITCHBACKTOAUTO, TITL_SWITCHBACKTOAUTO, BOOLEAN);
 		this->switchBackToAuto->setBoolean(!(this->becaBits1->getByte() & BECABITS1_SWITCHBACKOFF));
 		this->switchBackToAuto->setVisibility(ALL);
 		this->switchBackToAuto->setReadOnly(false);
 		this->switchBackToAuto->setMqttSendChangedValues(true);
-		this->switchBackToAuto->setOnChange(std::bind(&WBecaDevice::saveSettings, this, std::placeholders::_1));
+		this->switchBackToAuto->setOnChange([this](WProperty* p) { saveSettings(p->getBoolean()); });
 		this->addProperty(switchBackToAuto);
-		network->log()->trace(F("Beca settings switchBackToAuto done (%d)"), ESP.getMaxFreeBlockSize());
 
-		// Floor Sensor 
-		this->floorSensor = new WProperty(PROP_FLOORSENSOR, nullptr, BOOLEAN);
-		this->floorSensor->setBoolean(this->becaBits1->getByte() & BECABITS1_FLOORSENSOR);
-
-		// precicion (must be initialized before Temperature Values)
-		this->temperaturePrecision = new WProperty(PROP_PRECISION, nullptr, DOUBLE);
-		if (this->becaBits1->getByte() & BECABITS1_TEMP_01){
-			this->temperaturePrecision->setDouble(0.1f);
-		} else if (this->becaBits1->getByte() & BECABITS1_TEMP_10){
-			this->temperaturePrecision->setDouble(1.0f);
-		} else {
-			this->temperaturePrecision->setDouble(0.5f);
-		}
-		this->temperaturePrecision->setReadOnly(true);
-
+        // These boot options never change during a session. Neither needs
+        // a property, a callback list or an entry in the public data model.
+        configureSensors(becaBits1->getByte());
+        calibrationSteps = WCalibration::decode(storedCalibration->getUnsignedLong(), getTemperatureFactor());
 
     	this->actualTemperature = new WTemperatureProperty(PROP_ACTUALTEMPERATURE, TITL_ACTUALTEMPERATURE);
     	this->actualTemperature->setReadOnly(true);
 		this->actualTemperature->setOnChange(std::bind(&WBecaDevice::onChangeActualTemperature, this, std::placeholders::_1));
 		this->actualTemperature->setMqttSendChangedValues(true);
     	this->addProperty(actualTemperature);
-		network->log()->trace(F("Beca settings actualTemperature done (%d)"), ESP.getMaxFreeBlockSize());
 
-    	this->targetTemperature = new WTargetTemperatureProperty(PROP_TARGETTEMPERATURE, TITL_TARGETTEMPERATURE);//, 12.0, 28.0);
+	this->thermostatModel = network->getSettings()->setByte(PROP_THERMOSTATMODEL,
+			(network->getSettingsOld() && network->getSettingsOld()->existsSetting(PROP_THERMOSTATMODEL) ? network->getSettingsOld()->getByte(PROP_THERMOSTATMODEL) : MODEL_BHT_002_GBLW));
+    // The saved setting can change before restart. Keep the profile used to construct the live properties.
+    activeThermostatModel = thermostatModel->getByte();
+	this->targetTemperature = new WTargetTemperatureProperty(PROP_TARGETTEMPERATURE, TITL_TARGETTEMPERATURE,
+            getThermostatModel() == MODEL_BAC_002_ALW ? 10 : 5, 35);//, 12.0, 28.0);
     	this->targetTemperature->setMultipleOf(getTemperaturePrecision());
     	this->targetTemperature->setOnChange(std::bind(&WBecaDevice::onChangeTargetTemperature, this, std::placeholders::_1));
     	//this->targetTemperature->setOnValueRequest([this](WProperty* p) {updateTargetTemperature();});
 		this->targetTemperature->setMqttSendChangedValues(true);
     	this->addProperty(targetTemperature);
-		network->log()->trace(F("Beca settings targetTemperature done (%d)"), ESP.getMaxFreeBlockSize());
 
+        temperatureOffset = new WTargetTemperatureProperty(PROP_TEMPERATUREOFFSET, TITL_TEMPERATUREOFFSET, -5, 5);
+        temperatureOffset->setAtType(nullptr);
+        temperatureOffset->setMultipleOf(getTemperaturePrecision());
+        temperatureOffset->setDouble(panelToUser(0));
+        temperatureOffset->setVisibility(ALL);
+        temperatureOffset->setMqttSendChangedValues(true);
+        temperatureOffset->setOnChange([this](WProperty* p) { changeCalibration(p->getDouble()); });
+        addProperty(temperatureOffset);
 
     	this->deviceOn = new WOnOffProperty(PROP_DEVICEON, TITL_DEVICEON);
     	this->deviceOn->setOnChange(std::bind(&WBecaDevice::deviceOnToMcu, this, std::placeholders::_1));
 		this->deviceOn->setMqttSendChangedValues(true);
     	this->addProperty(deviceOn);
-		network->log()->trace(F("Beca settings deviceOn done (%d)"), ESP.getMaxFreeBlockSize());
 		
-		this->schedulesMode = new WProperty(PROP_SCHEDULESMODE, TITL_SCHEDULESMODE, STRING);
+		this->schedulesMode = new WProperty(PROP_SCHEDULESMODE, TITL_SCHEDULESMODE, STRING, 4);
 		this->schedulesMode->setAtType(ATTYPE_SCHEDULESMODE);
 		this->schedulesMode->addEnumString(SCHEDULES_MODE_OFF);
 		this->schedulesMode->addEnumString(SCHEDULES_MODE_AUTO);
 		this->schedulesMode->setOnChange(std::bind(&WBecaDevice::schedulesModeToMcu, this, std::placeholders::_1));
 		this->schedulesMode->setMqttSendChangedValues(true);
 		this->addProperty(schedulesMode);
-		network->log()->trace(F("Beca settings schedulesMode done (%d)"), ESP.getMaxFreeBlockSize());
 
-		this->holdState = new WProperty(PROP_HOLDSTATE, nullptr, STRING);
+		this->holdState = new WProperty(PROP_HOLDSTATE, nullptr, STRING, 9);
 		this->holdState->setAtType(ATTYPE_HOLDSTATE);
 		this->holdState->addEnumString(HOLD_STATE_MANUAL);
 		this->holdState->addEnumString(HOLD_STATE_SCHEDULER);
@@ -416,30 +385,23 @@ public:
 		this->holdState->setMqttSendChangedValues(true);
 		this->holdState->setVisibility(MQTT);
 		this->addProperty(holdState);
-		network->log()->trace(F("Beca settings holdState done (%d)"), ESP.getMaxFreeBlockSize());
 
     	this->ecoMode = new WOnOffProperty(PROP_ECOMODE, TITL_ECOMODE);
     	this->ecoMode->setOnChange(std::bind(&WBecaDevice::ecoModeToMcu, this, std::placeholders::_1));
     	this->ecoMode->setVisibility(ALL);
 		this->ecoMode->setMqttSendChangedValues(true);
     	this->addProperty(ecoMode);
-		network->log()->trace(F("Beca settings ecoMode done (%d)"), ESP.getMaxFreeBlockSize());
 
     	this->locked = new WOnOffProperty(PROP_LOCK, TITL_LOCK);
     	this->locked->setOnChange(std::bind(&WBecaDevice::lockedToMcu, this, std::placeholders::_1));
     	this->locked->setVisibility(ALL);
 		this->locked->setMqttSendChangedValues(true);
     	this->addProperty(locked);
-		network->log()->trace(F("Beca settings locked done (%d)"), ESP.getMaxFreeBlockSize());
 
 
-		network->log()->trace(F("Beca settings model (%d)"), ESP.getMaxFreeBlockSize());
     	//Model
-    	this->actualFloorTemperature = nullptr;
-    	this->thermostatModel = network->getSettings()->setByte(PROP_THERMOSTATMODEL,
-			(network->getSettingsOld() && network->getSettingsOld()->existsSetting(PROP_THERMOSTATMODEL) ? network->getSettingsOld()->getByte(PROP_THERMOSTATMODEL) : MODEL_BHT_002_GBLW));
     	if (getThermostatModel() == MODEL_BHT_002_GBLW) {
-			if (this->floorSensor->getBoolean()){
+            if (floorConfigured) {
 				this->actualFloorTemperature = new WTemperatureProperty(PROP_FLOORTEMPERATUR, TITL_FLOORTEMPERATUR);
 				this->actualFloorTemperature->setReadOnly(true);
 				this->actualFloorTemperature->setVisibility(ALL);
@@ -447,7 +409,7 @@ public:
 				this->addProperty(actualFloorTemperature);
 			}
     	} else if (getThermostatModel() == MODEL_BAC_002_ALW) {
-    		this->systemMode = new WProperty(PROP_SYSTEMMODE, TITL_SYSTEMMODE, STRING);
+            this->systemMode = new WProperty(PROP_SYSTEMMODE, TITL_SYSTEMMODE, STRING, 8);
         	this->systemMode->setAtType(ATTYPE_MODE);
 			this->systemMode->addEnumString(SYSTEM_MODE_COOL);
         	this->systemMode->addEnumString(SYSTEM_MODE_HEAT);
@@ -455,9 +417,8 @@ public:
 			this->systemMode->setOnChange(std::bind(&WBecaDevice::systemModeToMcu, this, std::placeholders::_1));
 			this->systemMode->setMqttSendChangedValues(true);
         	this->addProperty(systemMode);
-    		this->fanMode = new WProperty(PROP_FANMODE, TITL_FANMODE, STRING);
+            this->fanMode = new WProperty(PROP_FANMODE, TITL_FANMODE, STRING, 6);
         	this->fanMode->setAtType(ATTYPE_FANMODE);
-        	this->fanMode->addEnumString(FAN_MODE_NONE);
         	this->fanMode->addEnumString(FAN_MODE_LOW);
         	this->fanMode->addEnumString(FAN_MODE_MEDIUM);
 			this->fanMode->addEnumString(FAN_MODE_HIGH);
@@ -466,14 +427,13 @@ public:
 			this->fanMode->setMqttSendChangedValues(true);
         	this->addProperty(fanMode);
     	}
-		network->log()->trace(F("Beca settings model done (%d)"), ESP.getMaxFreeBlockSize());
 		/* 
 		* New OverAllMode for easier integration
 		* https://iot.mozilla.org/schemas/#ThermostatModeProperty
 		* https://www.home-assistant.io/integrations/climate.mqtt/
 		*/
 
-    	this->mode = new WProperty(PROP_MODE, TITL_MODE, STRING);
+        this->mode = new WProperty(PROP_MODE, TITL_MODE, STRING, 8);
 		this->mode->setVisibility(ALL);
     	this->mode->setAtType(ATTYPE_MODE); 
     	this->mode->addEnumString(MODE_OFF);
@@ -490,7 +450,20 @@ public:
 		this->mode->setMqttSendChangedValues(true);
     	this->addProperty(mode);
 
-		this->action = new WProperty(PROP_ACTION, TITL_ACTION, STRING);
+		this->preset = new WProperty(PROP_PRESET, TITL_PRESET, STRING, 9);
+		this->preset->setVisibility(ALL);
+		this->preset->setAtType(ATTYPE_PRESET); 
+		this->preset->addEnumString(PRESET_NONE);
+		this->preset->addEnumString(PRESET_AWAY);
+		if (getThermostatModel() == MODEL_BAC_002_ALW) {
+			this->preset->addEnumString(PRESET_SCHEDULER);
+		}
+		this->preset->setOnChange(std::bind(&WBecaDevice::presetToMcu, this, std::placeholders::_1));
+		this->preset->setOnValueRequest([this](WProperty* p) {updatePreset();});
+		this->preset->setMqttSendChangedValues(true);
+		this->addProperty(preset);
+
+		this->action = new WProperty(PROP_ACTION, TITL_ACTION, STRING, 7);
 		this->action->setAtType(ATTYPE_ACTION); 
 		this->action->addEnumString(ACTION_OFF);
 		this->action->addEnumString(ACTION_HEATING);
@@ -505,19 +478,21 @@ public:
 		this->addProperty(action);
 
 
-		if (getThermostatModel() == MODEL_BHT_002_GBLW) {
-			//disable Cooling Relay if enabled on heating-thermostat
-			this->supportingCoolingRelay->setBoolean(false);
-		}
+        // The active input stays fixed until reboot. Legacy settings with both
+        // bits set prefer heating, and BHT has no cooling input.
+        const byte relayFlags = becaBits1->getByte();
+        supportingHeatingRelay = relayFlags & BECABITS1_RELAY_HEAT;
+        supportingCoolingRelay = !supportingHeatingRelay && getThermostatModel() == MODEL_BAC_002_ALW &&
+                                 (relayFlags & BECABITS1_RELAY_COOL);
 		if (isSupportingHeatingRelay()) pinMode(PIN_STATE_HEATING_RELAY, INPUT);
     	else if (isSupportingCoolingRelay()) pinMode(PIN_STATE_COOLING_RELAY, INPUT);
 		this->state = nullptr;
-		this->state = new WProperty(PROP_STATE, TITL_STATE, STRING);
+		this->state = new WProperty(PROP_STATE, TITL_STATE, STRING, 7);
 		this->state->setAtType(ATTYPE_HEATINGCOOLING);
 		this->state->setReadOnly(true);
 		this->state->addEnumString(STATE_OFF);
 		this->state->addEnumString(STATE_HEATING);
-		if (getThermostatModel() == MODEL_BHT_002_GBLW){
+		if (getThermostatModel() == MODEL_BAC_002_ALW){
 			this->state->addEnumString(STATE_COOLING);
 			this->state->addEnumString(STATE_FAN);
 		}
@@ -535,243 +510,281 @@ public:
 		this->mcuId->setReadOnly(true);
 		this->addProperty(mcuId);
 
-		network->log()->trace(F("Beca settings page schedule (%d)"), ESP.getMaxFreeBlockSize());
 		// Pages
 		WPage * schedulePage=new WPage(ID_PAGE_SCHEDULE, TITLE_PAGE_SCHEDULE);
-		schedulePage->setPrintPage([this,schedulePage](AsyncWebServerRequest* request, AsyncResponseStream* page) {
-			this->network->log()->notice(PSTR("Schedules"));
-			page->printf_P(HTTP_CONFIG_PAGE_BEGIN, ((String)getId()+"_"+schedulePage->getId()).c_str());
-			page->print(FPSTR(HTTP_CONFIG_SCHTAB_HEAD));
-			for (char *period=(char*)SCHEDULES_PERIODS; *period > 0; period++){
-				page->print(F("<tr>"));
-				page->printf(PSTR("<td>Period %c</td>"), *period);
-				for (char *day=(char*)SCHEDULES_DAYS; *day > 0; day++){
-					char keyH[4];
-					char keyT[4];
-					snprintf(keyH, 4, "%c%ch", *day, *period);
-					snprintf(keyT, 4, "%c%ct", *day, *period);
-					//this->network->log()->verbose(PSTR("Period %s / %s"), keyH, keyT);
-					page->printf(HTTP_CONFIG_SCHTAB_TD,
-					*day, *period, this->getSchedulesValue(keyH).c_str(),
-					*day, *period, this->getSchedulesValue(keyT).c_str());
+		schedulePage->setPrintPage([this,schedulePage](AsyncWebServerRequest* request, WCheckedPrint* page) {
+			if (!receivedSchedules()) { page->print(F("Schedules are not available yet; waiting for the controller.")); return; }
+			page->format(HTTP_CONFIG_PAGE_BEGIN, ((String)getId()+"_"+schedulePage->getId()).c_str(), this->network->getCsrfToken());
+			const bool timed = this->wClock->isValidTime();
+            char baseline[2 * (sizeof schedules + 4) + 1];
+            scheduleBaseline(baseline);
+            char step[6], minimum[6], maximum[6];
+            dtostrf(getTemperaturePrecision(), 0, 1, step);
+            // A target must suit both the user's scale and the panel's own.
+            const double lowest = fmax(minimumTarget(), panelToUser(lowestPanelTarget()));
+            const double highest = fmin(35.0, panelToUser(highestPanelTarget()));
+            dtostrf(lowest, 0, lowest == floor(lowest) ? 0 : 1, minimum);
+            dtostrf(highest, 0, 1, maximum);
+            page->format(HTTP_CONFIG_SCHTAB_HEAD, baseline,
+                timed ? (this->wClock->getWeekDay() + getSchedulesDayOffset()) % 7 : -1,
+                timed ? this->wClock->getHours() * 60 + this->wClock->getMinutes() : -1,
+                static_cast<unsigned>(getSchedulesDayOffset()), minimum, maximum);
+            bool panelLimits = false;
+            const char weekdays[] = "SunMonTueWedThuFriSat";
+            auto weekday = [&](unsigned day) { return weekdays + 3 * ((day + 7 - getSchedulesDayOffset() % 7) % 7); };
+            for (const char* day = SCHEDULES_DAYS; *day; ++day) {
+                if (day == SCHEDULES_DAYS) page->format(PSTR("<fieldset><legend>%.3s–%.3s</legend>"), weekday(1), weekday(5));
+                else page->format(PSTR("<fieldset><legend>%.3s</legend>"), weekday(day == SCHEDULES_DAYS + 1 ? 6 : 0));
+                for (const char* period = SCHEDULES_PERIODS; *period; ++period) {
+                    page->format(PSTR("<fieldset class='schedule-period'><legend>Period %c</legend>"), *period);
+                    const char keyH[] = {*day, *period, 'h', 0}, keyT[] = {*day, *period, 't', 0};
+                    const String target = getSchedulesValue(keyT);
+                    const byte raw = schedules[getSchedulesStartAddress(keyT) + 2];
+                    // The panel may have wider installer limits. Its original
+                    // value must not block saving a different period without JS.
+                    const bool low = panelToUser(raw) < lowest, high = panelToUser(raw) > highest;
+                    panelLimits |= low || high;
+                    page->format(HTTP_CONFIG_SCHTAB_TD, *day, *period, getSchedulesValue(keyH).c_str(),
+                                 *day, *period, low ? target.c_str() : minimum,
+                                 high ? target.c_str() : maximum, step, target.c_str());
+					page->print(F("</fieldset>"));
 				}
-				page->print(F("</tr>"));
+				page->print(F("</fieldset>"));
 			}
-			page->printf_P(HTTP_CONFIG_SCHTAB_FOOT);
-			page->printf_P(HTTP_CONFIG_SAVE_BUTTON);
-			page->printf_P(HTTP_HOME_BUTTON);
+			page->format(HTTP_CONFIG_SCHTAB_FOOT, VERSION);
+            if (panelLimits)
+                page->format(PSTR("<p>Some panel targets are outside the remote range. Keep them or choose %s–%s &deg;C.</p>"), minimum, maximum);
+			page->format(HTTP_CONFIG_SAVE_BUTTON);
+			page->format(HTTP_HOME_BUTTON);
 
 		});
-		schedulePage->setSubmittedPage([this,schedulePage](AsyncWebServerRequest* request, AsyncResponseStream* page) {
-			this->network->log()->notice(PSTR("submitted"));
-			schedulesChanged = false;
-			for (char *period=(char*)SCHEDULES_PERIODS; *period > 0; period++){
-				for (char *day=(char*)SCHEDULES_DAYS; *day > 0; day++){
-					char keyH[4];
-					char keyT[4];
-					snprintf(keyH, 4, "%c%ch", *day, *period);
-					snprintf(keyT, 4, "%c%ct", *day, *period);
-					String valueH = getValueOrEmpty(request, keyH);
-					String valueT = getValueOrEmpty(request, keyT);
-					processSchedulesKeyValue(keyH, valueH.c_str());
-					processSchedulesKeyValue(keyT, valueT.c_str());
-				}
-			}
+		schedulePage->setSubmittedPage([this,schedulePage](AsyncWebServerRequest* request, WCheckedPrint* page) {
+            if (!receivedSchedules() || !controllerReady()) {
+                this->network->setPageStatus(page, 503);
+                page->print(F("Schedules are not available yet; no changes saved."));
+                return;
+            }
+            char baseline[2 * (sizeof schedules + 4) + 1];
+            scheduleBaseline(baseline);
+            if (getValueOrEmpty(request, "baseline") != baseline) {
+                this->network->setPageStatus(page, 409);
+                printScheduleConflict(request, page);
+                return;
+            }
+            byte previous[sizeof(schedules)];
+            memcpy(previous, schedules, sizeof(schedules));
+            bool valid = true;
+            schedulesChanged = false;
+            for (const char* day = SCHEDULES_DAYS; *day && valid; ++day) {
+                for (const char* period = SCHEDULES_PERIODS; *period && valid; ++period) {
+                    char key[] = {*day, *period, 'h', 0};
+                    valid = processSchedulesKeyValue(key, getValueOrEmpty(request, key).c_str());
+                    key[2] = 't';
+                    valid = valid && processSchedulesKeyValue(key, getValueOrEmpty(request, key).c_str());
+                }
+            }
+            if (!valid || !validSchedulesOrder()) {
+                memcpy(schedules, previous, sizeof(schedules));
+                schedulesChanged = false;
+                this->network->setPageStatus(page, 400);
+                page->print(F("Invalid schedules; no changes saved"));
+                return;
+            }
 			if (schedulesChanged) {
-				this->network->log()->notice(PSTR("Some schedules changed. Write to MCU..."));
 				this->schedulesToMcu();
-				page->print(F("Schedules have been saved"));
+				page->print(F("Schedule sent to the thermostat."));
 			} else {
 				page->print(F("Nothing has been changed"));
 			}
 		});
 		this->addPage(schedulePage);
-		network->log()->trace(F("Beca settings page schedule done (%d)"), ESP.getMaxFreeBlockSize());
+
+		// Page: temperature calibration. Applied at once, without a reboot.
+        WPage* calibrationPage = new WPage(ID_PAGE_CALIBRATION, TITLE_PAGE_CALIBRATION);
+        calibrationPage->setPrintPage([this](AsyncWebServerRequest*, WCheckedPrint* page) {
+            char value[8], step[6];
+            dtostrf(panelToUser(0), 0, 1, value);
+            dtostrf(getTemperaturePrecision(), 0, 1, step);
+            page->print(F("<p>Added to the measured room temperature. Use a negative value if the thermostat reads too high. "
+                          "The manual target and the weekly schedule keep their values and are sent to the panel corrected. "
+                          "The panel's own display stays uncorrected.</p>"));
+            page->format(PSTR("<form action='/save_thermostat_calibration' method='post'><input type='hidden' name='csrf' value='%s'>"
+                              "<label>Offset (&deg;C)<input type='number' name='offset' min='-5' max='5' step='%s' value='%s' required></label>"
+                              "<button type='submit'>Save calibration</button></form>"),
+                         this->network->getCsrfToken(), step, value);
+            page->format(HTTP_HOME_BUTTON);
+        });
+        calibrationPage->setSubmittedPage([this](AsyncWebServerRequest* request, WCheckedPrint* page) {
+            const String text = getValueOrEmpty(request, "offset");
+            const int error = temperatureOffset->isValidValue(text) ? changeCalibration(text.toDouble()) : 400;
+            if (error) this->network->setPageStatus(page, error);
+            page->print(!error ? F("Calibration saved and sent to the thermostat.") :
+                        error == 400 ? F("Invalid offset. No changes saved.") :
+                        error == 503 ? F("The thermostat controller is not ready. No changes saved. Try again.") :
+                                       F("The calibration could not be stored. No changes made."));
+        });
+        addPage(calibrationPage);
 
 		// Pages reinit		
 		WPage * reinitPage=new WPage(ID_PAGE_REINIT, TITLE_PAGE_REINIT);
-		reinitPage->setPrintPage([this,reinitPage](AsyncWebServerRequest *request, AsyncResponseStream* page) {
-			this->network->log()->notice(PSTR("Reinit"));
-			page->print(F("Reinitialized"));
-			page->print(FPSTR(HTTP_HOME_BUTTON));
-			startMcuInitialize();
+		reinitPage->setPrintPage([this,reinitPage](AsyncWebServerRequest *request, WCheckedPrint* page) {
+			page->print(F("<p>This restarts communication with the thermostat controller and requests its current state. It does not restart the ESP8266 or erase Wi-Fi, MQTT or thermostat settings and schedules.</p>"));
+			page->format(PSTR("<form action='/save_thermostat_reinit' method='post'><input type='hidden' name='csrf' value='%s'><button type='submit' name='confirm' value='1'>Confirm resync</button></form>"), this->network->getCsrfToken());
+			page->print(F("<form action='/config' method='get'><button type='submit'>Cancel</button></form>"));
 		});
-		reinitPage->setSubmittedPage([this,reinitPage](AsyncWebServerRequest *request, AsyncResponseStream* page) {
-			page->print(F("VOID"));			
+		reinitPage->setSubmittedPage([this,reinitPage](AsyncWebServerRequest *request, WCheckedPrint* page) {
+            if (request->method() != HTTP_POST || !request->hasParam("confirm", true) ||
+                request->getParam("confirm", true)->value() != "1") {
+                page->print(F("Resynchronization was not confirmed. No action was taken."));
+                return;
+            }
+            startMcuInitialize();
+            page->print(F("Resynchronization requested. The controller state will refresh when it replies."));
 		});
 		this->addPage(reinitPage);
 		
 
-		lastHeartBeat = lastNotify = lastScheduleNotify  = lastLongLoop = lastTimeRequested = lastTimeSent = 0;
+        lastHeartBeat = lastScheduleNotify = lastLongLoop = lastTimeRequested = lastTimeSent = 0;
 		timeIsRequested = timeIsRequestedLocaltime = timeIsRequestedSendZeroSecs = false;
 		resetAll();
-		for (int i = 0; i < STATE_COMPLETE; i++) {
-			receivedStates[i] = false;
-		}
-		this->schedulesDataPoint = 0x00;
 
-		network->log()->trace(F("Beca all done (%d)"), ESP.getMaxFreeBlockSize());
 	}
 
-    virtual void printConfigPage(AsyncWebServerRequest *request, AsyncResponseStream* page) {
-    	network->log()->notice(PSTR("Beca thermostat config page"));
-    	page->printf_P(HTTP_CONFIG_PAGE_BEGIN, getId());
+    virtual void printConfigPage(AsyncWebServerRequest *request, WCheckedPrint* page) override {
+        page->format(HTTP_CONFIG_PAGE_BEGIN, getId(), this->network->getCsrfToken());
 
     	//ComboBox with model selection
-    	page->printf_P(HTTP_COMBOBOX_BEGIN, F("Thermostat model:"), "tm");
-    	page->printf_P(HTTP_COMBOBOX_ITEM, "0", (getThermostatModel() == 0 ? HTTP_SELECTED : ""), F("Floor heating (BHT-002-GxLW)"));
-    	page->printf_P(HTTP_COMBOBOX_ITEM, "1", (getThermostatModel() == 1 ? HTTP_SELECTED : ""), F("Heating, Cooling, Ventilation (BAC-002-ALW)"));
-    	page->printf_P(HTTP_COMBOBOX_END);
+        page->format(HTTP_COMBOBOX_BEGIN, PSTR("Thermostat model:"), "tm");
+        if (getThermostatModel() >= COUNT_DEVICE_MODELS)
+            page->format(HTTP_COMBOBOX_ITEM, "", HTTP_SELECTED, PSTR("Select the correct model"));
+        page->format(HTTP_COMBOBOX_ITEM, "0", (getThermostatModel() == 0 ? HTTP_SELECTED : ""), PSTR("Floor heating (BHT-002-GxLW)"));
+        page->format(HTTP_COMBOBOX_ITEM, "1", (getThermostatModel() == 1 ? HTTP_SELECTED : ""), PSTR("Heating, Cooling, Ventilation (BAC-002-ALW)"));
+        page->format(HTTP_COMBOBOX_END);
 
 		// Temp precision
-		page->printf_P(HTTP_COMBOBOX_BEGIN, F("Temperature Precision (must match your hardware):"), "tp");
-		page->printf_P(HTTP_COMBOBOX_ITEM, "05", (getTemperatureFactor() ==  2.0f ? HTTP_SELECTED : ""), F("0.5 (default for most Devices)"));
-		page->printf_P(HTTP_COMBOBOX_ITEM, "10", (getTemperatureFactor() ==  1.0f ? HTTP_SELECTED : ""), F("1.0 (untested)"));
-		//page->printf_P(HTTP_COMBOBOX_ITEM), "01", (getTemperatureFactor() == 10.0f ? HTTP_SELECTED : "", "0.1");
-		page->printf_P(HTTP_COMBOBOX_END);
+		page->format(HTTP_COMBOBOX_BEGIN, PSTR("Temperature Precision (must match your hardware):"), "tp");
+		page->format(HTTP_COMBOBOX_ITEM, "05", (getTemperatureFactor() ==  2.0f ? HTTP_SELECTED : ""), PSTR("0.5 (default for most Devices)"));
+		page->format(HTTP_COMBOBOX_ITEM, "10", (getTemperatureFactor() ==  1.0f ? HTTP_SELECTED : ""), PSTR("1.0 (untested)"));
+		page->format(HTTP_COMBOBOX_ITEM, "01", (getTemperatureFactor() == 10.0f ? HTTP_SELECTED : ""), PSTR("0.1 (only if supported by hardware)"));
+		page->format(HTTP_COMBOBOX_END);
 
 		//Checkbox with support for relay
 		int rsMode=(this->isSupportingHeatingRelay() ? 1 :  (this->isSupportingCoolingRelay() ? 2 : 0));
-		page->printf_P(HTTP_COMBOBOX_BEGIN, F("Relay connected to GPIO Inputs:"), "rs");
-		page->printf_P(HTTP_COMBOBOX_ITEM, "_", (rsMode == 0 ? HTTP_SELECTED : ""), F("No Hardware Hack"));
-		page->printf_P(HTTP_COMBOBOX_ITEM, "h", (rsMode == 1 ? HTTP_SELECTED : ""), F("Heating-Relay at GPIO 5"));
-		page->printf_P(HTTP_COMBOBOX_ITEM, "c", (rsMode == 2 ? HTTP_SELECTED : ""), F("Cooling-Relay at GPIO 5"));
-		page->printf_P(HTTP_COMBOBOX_END);
+		page->format(HTTP_COMBOBOX_BEGIN, PSTR("Relay connected to GPIO Inputs:"), "rs");
+		page->format(HTTP_COMBOBOX_ITEM, "_", (rsMode == 0 ? HTTP_SELECTED : ""), PSTR("No Hardware Hack"));
+		page->format(HTTP_COMBOBOX_ITEM, "h", (rsMode == 1 ? HTTP_SELECTED : ""), PSTR("Heating-Relay at GPIO 5"));
+        page->format(HTTP_COMBOBOX_ITEM, "c", (rsMode == 2 ? HTTP_SELECTED : ""), PSTR("Cooling relay on GPIO 4 (BAC only)"));
+		page->format(HTTP_COMBOBOX_END);
 
 		// Calculated Heating 
-		page->printf_P(HTTP_TEXT_FIELD_INTEGER, F("Relay State Calculation: Deadzone/Deadband-Temperature (set here the same value as configured at Thermostat-Setup)"), "dz", 1, 1);
+		page->format(HTTP_TEXT_FIELD_INTEGER, PSTR("Relay State Calculation: Deadzone/Deadband-Temperature (set here the same value as configured at Thermostat-Setup)"), "dz", 1, deadzoneTemp->getByte());
 
 		// FloorSensor 
-		page->printf_P(HTTP_CHECKBOX_OPTION, F("Floor Sensor enabled"),
-		"fs", "fs", (this->floorSensor->getBoolean() ? HTTP_CHECKED : ""), "", F("Enabled"));
-
-		// Switch back from manual temo
-		page->printf_P(HTTP_CHECKBOX_OPTION, F("Switch back to Auto mode from manual at next schedule period change"),
-		"sb", "sb", (this->switchBackToAuto->getBoolean() ? HTTP_CHECKED : ""), "", F("Enabled"));
+		page->format(HTTP_CHECKBOX_OPTION, PSTR("Floor Sensor enabled"),
+        "fs", "fs", (floorConfigured ? HTTP_CHECKED : ""), "", PSTR("Enabled"));
 
 		//ComboBox with weekday
     	byte dayOffset = getSchedulesDayOffset();
-		page->printf_P(HTTP_COMBOBOX_BEGIN, "Workday schedules:", "ws");
-    	page->printf_P(HTTP_COMBOBOX_ITEM, "0", (dayOffset == 0 ? HTTP_SELECTED : ""), F("Workday (1-5): Mon-Fri; Weekend (6 - 7): Sat-Sun"));
-    	page->printf_P(HTTP_COMBOBOX_ITEM, "1", (dayOffset == 1 ? HTTP_SELECTED : ""), F("Workday (1-5): Sun-Thu; Weekend (6 - 7): Fri-Sat"));
-    	page->printf_P(HTTP_COMBOBOX_ITEM, "2", (dayOffset == 2 ? HTTP_SELECTED : ""), F("Workday (1-5): Sat-Wed; Weekend (6 - 7): Thu-Fri"));
-    	page->printf_P(HTTP_COMBOBOX_ITEM, "3", (dayOffset == 3 ? HTTP_SELECTED : ""), F("Workday (1-5): Fri-Tue; Weekend (6 - 7): Wed-Thu"));
-    	page->printf_P(HTTP_COMBOBOX_ITEM, "4", (dayOffset == 4 ? HTTP_SELECTED : ""), F("Workday (1-5): Thu-Mon; Weekend (6 - 7): Tue-Wed"));
-    	page->printf_P(HTTP_COMBOBOX_ITEM, "5", (dayOffset == 5 ? HTTP_SELECTED : ""), F("Workday (1-5): Wed-Sun; Weekend (6 - 7): Mon-Tue"));
-    	page->printf_P(HTTP_COMBOBOX_ITEM, "6", (dayOffset == 6 ? HTTP_SELECTED : ""), F("Workday (1-5): Tue-Sat; Weekend (6 - 7): Sun-Mon"));
-    	page->printf_P(HTTP_COMBOBOX_END);
+		page->format(HTTP_COMBOBOX_BEGIN, "Workday schedules:", "ws");
+        page->format(HTTP_COMBOBOX_ITEM, "0", (dayOffset == 0 ? HTTP_SELECTED : ""), PSTR("Workday (1-5): Mon-Fri; Weekend (6 - 7): Sat-Sun"));
+        page->format(HTTP_COMBOBOX_ITEM, "1", (dayOffset == 1 ? HTTP_SELECTED : ""), PSTR("Workday (1-5): Sun-Thu; Weekend (6 - 7): Fri-Sat"));
+        page->format(HTTP_COMBOBOX_ITEM, "2", (dayOffset == 2 ? HTTP_SELECTED : ""), PSTR("Workday (1-5): Sat-Wed; Weekend (6 - 7): Thu-Fri"));
+        page->format(HTTP_COMBOBOX_ITEM, "3", (dayOffset == 3 ? HTTP_SELECTED : ""), PSTR("Workday (1-5): Fri-Tue; Weekend (6 - 7): Wed-Thu"));
+        page->format(HTTP_COMBOBOX_ITEM, "4", (dayOffset == 4 ? HTTP_SELECTED : ""), PSTR("Workday (1-5): Thu-Mon; Weekend (6 - 7): Tue-Wed"));
+        page->format(HTTP_COMBOBOX_ITEM, "5", (dayOffset == 5 ? HTTP_SELECTED : ""), PSTR("Workday (1-5): Wed-Sun; Weekend (6 - 7): Mon-Tue"));
+        page->format(HTTP_COMBOBOX_ITEM, "6", (dayOffset == 6 ? HTTP_SELECTED : ""), PSTR("Workday (1-5): Tue-Sat; Weekend (6 - 7): Sun-Mon"));
+        page->format(HTTP_COMBOBOX_END);
 
-		page->printf_P(HTTP_THERM_INFO);
-		page->printf_P(HTTP_CONFIG_SAVEANDREBOOT_BUTTON);
+		page->format(HTTP_THERM_INFO);
+		page->format(HTTP_CONFIG_SAVEANDREBOOT_BUTTON);
 
-		page->printf_P(HTTP_HOME_BUTTON);
-		network->log()->notice(PSTR("Beca thermostat config page DONE"));
+		page->format(HTTP_HOME_BUTTON);
 		return;
     }
 
-    void saveConfigPage(AsyncWebServerRequest *request) {
-		// remove old autoconfiguration
-		network->sendMqttHassAutodiscover(true);
-        network->log()->notice(PSTR("Save Beca config page"));
-        this->thermostatModel->setByte(getValueOrEmpty(request, "tm").toInt());
-        this->schedulesDayOffset->setByte(getValueOrEmpty(request, "ws").toInt());
-		byte bb1 = 0;
-		byte bb2 = 0;
-		if (getValueOrEmpty(request, "rs") == "h"){
-			bb1 |= BECABITS1_RELAY_HEAT;
-		} else if (getValueOrEmpty(request, "rs") == "c"){
-			bb1 |= BECABITS1_RELAY_COOL;
-		} else {
-			// default no relaus
-		}
-		if (getValueOrEmpty(request, "tp") == "10"){
-			bb1 |= BECABITS1_TEMP_10;
-		} else if (getValueOrEmpty(request, "tp") == "01"){
-			bb1 |= BECABITS1_TEMP_01;
-		} else {
-			// default 0.5
-		}
-		bb1 |= ((getValueOrEmpty(request, "sb") == HTTP_TRUE) ? 0 : BECABITS1_SWITCHBACKOFF); //logic reversed!
-		bb1 |= ((getValueOrEmpty(request, "fs") == HTTP_TRUE) ? BECABITS1_FLOORSENSOR : 0);
-		this->becaBits1->setByte(bb1);
-		this->becaBits2->setByte(bb2); // meets r2d2
+    void saveConfigPage(AsyncWebServerRequest *request) override {
+        const String model = getValueOrEmpty(request, "tm"), offset = getValueOrEmpty(request, "ws");
+        if ((model != "0" && model != "1") || offset.length() != 1 || offset[0] < '0' || offset[0] > '6') {
+            network->log()->warning(F("Invalid thermostat configuration ignored"));
+            request->send(400, "text/plain", "Invalid thermostat model or day offset");
+            return;
+        }
+        const String precision = getValueOrEmpty(request, "tp"), relay = getValueOrEmpty(request, "rs");
+        const String deadzone = getValueOrEmpty(request, "dz"), floor = getValueOrEmpty(request, "fs");
+        if ((precision != "05" && precision != "10" && precision != "01") ||
+            (relay != "_" && relay != "h" && !(relay == "c" && model == "1")) ||
+            (floor.length() && floor != HTTP_TRUE) ||
+            deadzone.length() != 1 || deadzone[0] < '1' || deadzone[0] > '5') {
+            request->send(400, "text/plain", "Invalid profile or relay. Cooling requires BAC.");
+            return;
+        }
+        // Replace only the form's bits. Preserve the resume preference and
+        // reserved storage, including the second byte from older firmware.
+        constexpr unsigned fields = static_cast<unsigned>(BECABITS1_RELAY_HEAT) | BECABITS1_RELAY_COOL |
+                                    BECABITS1_TEMP_01 | BECABITS1_TEMP_10 | BECABITS1_FLOORSENSOR;
+        byte flags = static_cast<byte>(becaBits1->getByte() & ~fields);
+        if (relay == "h") flags |= BECABITS1_RELAY_HEAT;
+        if (relay == "c") flags |= BECABITS1_RELAY_COOL;
+        if (precision == "10") flags |= BECABITS1_TEMP_10;
+        if (precision == "01") flags |= BECABITS1_TEMP_01;
+        if (floor == HTTP_TRUE) flags |= BECABITS1_FLOORSENSOR;
 
-		this->deadzoneTemp->setByte(constrain(getValueOrEmpty(request, "dz").toInt(), 1, 5));
+        thermostatModel->setByte(static_cast<byte>(model[0] - '0'));
+        schedulesDayOffset->setByte(static_cast<byte>(offset[0] - '0'));
+        becaBits1->setByte(flags);
+        deadzoneTemp->setByte(static_cast<byte>(deadzone[0] - '0'));
     }
 
-    void loop(unsigned long now) {
-    	if (state != nullptr) {
-    		bool heating = false;
-    		bool cooling = false;
-    		if ((isSupportingHeatingRelay()) && (state != nullptr)) {
-    			heating = digitalRead(PIN_STATE_HEATING_RELAY);
-				this->state->setString(heating ? STATE_HEATING : STATE_OFF);
-    		} else if ((isSupportingCoolingRelay()) && (state != nullptr)) {
-    			cooling = digitalRead(PIN_STATE_COOLING_RELAY);
-				this->state->setString(cooling ? STATE_COOLING : STATE_OFF);
-    		}
-    	}
-    	while (Serial.available() > 0) {
-    		receiveIndex++;
-    		unsigned char inChar = Serial.read();
-			//logCommand(((String)"Serial Read "+String(inChar, HEX)).c_str());
-    		receivedCommand[receiveIndex] = inChar;
-    		if (receiveIndex < 2) {
-    			//Check command start
-    			if (COMMAND_START[receiveIndex] != receivedCommand[receiveIndex]) {
-    				resetAll();
-    			}
-    		} else if (receiveIndex == 5) {
-    			//length information now available
-    			commandLength = receivedCommand[4] * 0x100 + receivedCommand[5];
-    		} else if ((commandLength > -1)
-    				&& (receiveIndex == (6 + commandLength))) {
-    			//verify checksum
-    			int expChecksum = 0;
-    			for (int i = 0; i < receiveIndex; i++) {
-    				expChecksum += receivedCommand[i];
-    			}
-    			expChecksum = expChecksum % 0x100;
-    			if (expChecksum == receivedCommand[receiveIndex]) {
-					logIncomingCommand("processSerial", LOG_LEVEL_VERBOSE);
-					processSerialCommand(now);
-    			}
-    			resetAll();
+    void loop(unsigned long now) override {
+        // A GPIO edge is authoritative even when nobody reads mode (e.g. MQTT down).
+        if (state && (isSupportingHeatingRelay() || isSupportingCoolingRelay())) {
+            const bool heat = isSupportingHeatingRelay();
+            const bool active = digitalRead(heat ? PIN_STATE_HEATING_RELAY : PIN_STATE_COOLING_RELAY);
+            const char* next = active ? (heat ? STATE_HEATING : STATE_COOLING) : STATE_OFF;
+            if (!state->equalsString(next)) {
+                state->setString(next);
+                updateModeAndAction();
+            }
+        }
+        serviceSerial(now);
+        if (writes.pending()) {
+            serviceWrites();
+            // A trace of the readback can yield to MQTT and drain its UART
+            // reply. Do not compare that newer timestamp with the old tick.
+            now = wMillis();
+        }
+        if (mcuInitialized && now - lastMcuReceived > 60000UL) startMcuInitialize();
 
-
-    		}
-    	}
 		// to tasks only every second
-		if (lastLongLoop + 1000 < now ){
-			updateCurrentSchedulePeriod();
+        if (now - lastLongLoop >= 1000){
+            updateCurrentSchedulePeriod(mcuInitialized ? now - lastLongLoop : 0);
+            // The six status reports can arrive even when the separate schedule frame was lost.
+            if (mcuInitialized && !receivedSchedules() && now - lastMcuAttempt >= 60000UL) {
+                lastMcuAttempt = now;
+                queryAllDPs();
+            }
+            if (!lastScheduleNotify && now >= MINIMUM_INTERVAL && network->isMqttConnected() &&
+                receivedSchedules() && sendSchedulesToMqtt()) lastScheduleNotify = now;
+            if (network->isMqttConnected()) {
+                publishMcuAvailability(false);
+            } else {
+                lastMcuAvailability = -1;
+                lastScheduleNotify = 0;
+            }
 			lastLongLoop=now;
 		}
 
-    	//Heartbeat
-    	//long now = millis();
     	if ((HEARTBEAT_INTERVAL > 0)
     			&& ((lastHeartBeat == 0)
     					|| (now - lastHeartBeat > HEARTBEAT_INTERVAL))) {
     		unsigned char heartBeatCommand[] =
     				{ 0x55, 0xAA, 0x00, 0x00, 0x00, 0x00 };
-			network->log()->trace(F("sending heartBeatCommand"));
-			network->logHeap(PSTR("HeartBeat"));
     		commandCharsToSerial(6, heartBeatCommand);
-    		//commandHexStrToSerial("55 aa 00 00 00 00");
     		lastHeartBeat = now;
     	}
-    	if (receivedSchedules()) {
-    		//Notify schedules
-    		if ((lastScheduleNotify == 0) && (now - lastScheduleNotify > MINIMUM_INTERVAL)) {
-    			sendSchedulesToMqtt();
-    			lastScheduleNotify = now;
-    		}
-    	}
-		if (!isMcuInitialized()){
-			mcuInitialize();
-		}
+		if (!isMcuInitialized()) mcuInitialize();
 		
-		if (timeIsRequested && isMcuInitialized() &&  wClock->isClockSynced()){
+		if (timeIsRequested && isMcuInitialized() &&  wClock->isValidTime()){
 			if (lastTimeSent>0){
 				// update time only if seconds == 30
 				if (wClock->getSeconds()==30){
@@ -789,6 +802,111 @@ public:
 		}
     }
 
+#ifdef BECA_PANEL_CAPTURE
+    // Single producer per direction, polled by the existing info page.
+    template <size_t N>
+    struct CaptureWindow {
+        static_assert(N && (N & (N - 1)) == 0, "power-of-two capture size");
+        uint8_t data[N];
+        uint64_t count = 0;
+        void append(uint8_t value) { data[count++ & (N - 1)] = value; }
+
+        void render(WCheckedPrint* page) const {
+            const char digits[] = "0123456789abcdef";
+            char chunk[64];
+            const uint64_t end = count;
+            uint64_t offset = end > N ? end - N : 0;
+            while (offset < end) {
+                size_t used = 0;
+                while (offset < end && used < sizeof(chunk)) {
+                    const uint8_t value = data[offset++ & (N - 1)];
+                    chunk[used++] = digits[value >> 4];
+                    chunk[used++] = digits[value & 15];
+                }
+                page->write(reinterpret_cast<const uint8_t*>(chunk), used);
+            }
+        }
+    };
+    CaptureWindow<1024> captureRx;
+    CaptureWindow<512> captureTx;
+    uint64_t captureOverruns = 0;
+    uint64_t captureErrors = 0;
+    const uint32_t captureBootId = ESP.random();
+#endif
+
+    void serviceSerial(unsigned long now) {
+        if (receivingDataFromMcu) return; // A slow MQTT log can yield back into this method.
+#ifdef BECA_PANEL_CAPTURE
+        // The UART core clears these sticky flags on read. Count detection episodes.
+        if (Serial.hasOverrun()) ++captureOverruns;
+        if (Serial.hasRxError()) ++captureErrors;
+#endif
+        constexpr int capacity = static_cast<int>(sizeof(receivedCommand));
+        if (receiveIndex < -1 || receiveIndex >= capacity - 1) resetAll();
+
+        // Run only on a complete frame, an invalid header or a timeout. A
+        // damaged length can span several good frames. Search inside it only
+        // once the envelope is known to be invalid, never inside valid data.
+        auto consumeBuffered = [&](bool expired) {
+            const int size = receiveIndex + 1;
+            int keep = size;
+            for (int pos = 0; pos < size; ++pos) {
+                const byte* data = receivedCommand + pos;
+                const int left = size - pos;
+                if (data[0] != COMMAND_START[0] || (left > 1 && data[1] != COMMAND_START[1])) continue;
+                const int length = left >= 6 ? data[4] * 256 + data[5] : -1;
+                if (length > capacity - 7) continue;
+                if (length < 0 || left < length + 7) {
+                    if (!expired && keep == size) keep = pos;
+                    if (!pos && !expired) break;
+                    continue;
+                }
+                byte checksum = 0;
+                for (int i = 0; i < length + 6; ++i) checksum += data[i];
+                if (checksum != data[length + 6]) continue;
+                // Do not open local setup based on a header recovered from
+                // inside a damaged packet. Wait for a clean panel request.
+                if ((!pos && !recoveredHeader) || (data[3] != 4 && data[3] != 5)) {
+                    if (pos) memmove(receivedCommand, data, length + 7);
+                    receiveIndex = length + 6;
+                    commandLength = length;
+                    processSerialCommand(expired ? lastSerialByte : now);
+                }
+                keep = size;
+                pos += length + 6;
+            }
+            if (keep == size) {
+                resetAll();
+                return;
+            }
+            if (keep) {
+                // Remember the origin even if only the first 0x55 survived.
+                if (size >= 6) recoveredHeader = true;
+                memmove(receivedCommand, receivedCommand + keep, size - keep);
+            }
+            receiveIndex = size - keep - 1;
+            commandLength = receiveIndex >= 5 ? receivedCommand[4] * 256 + receivedCommand[5] : -1;
+        };
+        if (receiveIndex >= 0 && now - lastSerialByte > 1000UL) {
+            if (now - lastSerialByte > 60000UL) resetAll();
+            else consumeBuffered(true);
+        }
+        while (Serial.available() > 0) {
+            const int value = Serial.read();
+            if (value < 0) break;
+            const auto inChar = static_cast<unsigned char>(value);
+#ifdef BECA_PANEL_CAPTURE
+            captureRx.append(inChar);
+#endif
+            lastSerialByte = now;
+            const unsigned pos = static_cast<unsigned>(receiveIndex) + 1U;
+            receiveIndex = static_cast<int>(pos);
+            receivedCommand[pos] = inChar;
+            if ((pos < sizeof(COMMAND_START) && COMMAND_START[pos] != inChar) ||
+                receiveIndex == 5 || receiveIndex - 6 == commandLength || receiveIndex == capacity - 1)
+                consumeBuffered(false);
+        }
+    }
     unsigned char* getCommand() {
     	return receivedCommand;
     }
@@ -797,18 +915,17 @@ public:
     	return commandLength;
     }
 
-    String getCommandAsString(int commandLength, unsigned char * command ) {
-    	String result = "";
-    	if (commandLength > -1) {
-    		for (int i = 0; i <  commandLength; i++) {
-    			unsigned char ch = command[i];
-    			result = result + (ch < 16 ? "0" : "") + String(ch, HEX);// charToHexStr(ch);
-    			if (i + 1 < commandLength) {
-    				result = result + " ";
-    			}
-    		}
-    	}
-    	return result;
+    String getCommandAsString(size_t length, unsigned char* command) {
+        String result;
+        if (!command || length == 0 || length > sizeof(receivedCommand)) return result;
+        result.reserve(length * 3);
+        const char digits[] = "0123456789abcdef";
+        for (size_t i = 0; i < length; ++i) {
+            if (i) result += ' ';
+            result += digits[static_cast<unsigned>(command[i]) >> 4U];
+            result += digits[command[i] & 15U];
+        }
+        return result;
     }
 
 	 String getIncomingCommandAsString() {
@@ -816,34 +933,70 @@ public:
     }
 
     void commandHexStrToSerial(String command) {
-    	command.trim();
-    	command.replace(" ", "");
-    	command.toLowerCase();
-		unsigned char cmd[command.length()/2];
-    	if ((command.length() > 1) && (command.length() % 2 == 0)) {
-			unsigned int i;
-    		for (i = 0; i < (command.length() / 2); i++) {
-    			unsigned char chValue = getIndex(command.charAt(i * 2)) * 0x10
-    					+ getIndex(command.charAt(i * 2 + 1));
-    			cmd[i]=(unsigned char)chValue;
-    		}
-			commandCharsToSerial(i, cmd);
-    	}
+        command.trim();
+        command.replace(" ", "");
+        command.toLowerCase();
+        const unsigned length = command.length() / 2;
+        if (length < 6 || length > 128 || command.length() % 2) return;
+        unsigned char cmd[128];
+        for (unsigned i = 0; i < length; ++i) {
+            const int high = getIndex(command.charAt(i * 2));
+            const int low = getIndex(command.charAt(i * 2 + 1));
+            if (high < 0 || low < 0) return;
+            cmd[i] = high * 16 + low;
+        }
+        if (cmd[0] != 0x55 || cmd[1] != 0xaa || cmd[4] * 256U + cmd[5] != length - 6) return;
+        commandCharsToSerial(length, cmd);
     }
 
     void commandCharsToSerial(unsigned int length, unsigned char* command) {
-    	int chkSum = 0;
-    	if (length > 2) {
-    		for (unsigned int i = 0; i < length; i++) {
-    			unsigned char chValue = command[i];
-    			chkSum += chValue;
-    			Serial.print((char) chValue);
-    		}
-    		unsigned char chValue = chkSum % 0x100;
-    		Serial.print((char) chValue);
-			network->log()->trace(F("commandCharsToSerial: %s, ChckSum 0x%02hhx" ),
-			getCommandAsString(length, command).c_str(), chValue);
-    	}
+        if (!command || length < 6 || length > sizeof(receivedCommand) - 1) return;
+        byte checksum = 0;
+        for (unsigned i = 0; i < length; ++i) checksum += command[i];
+        if (writes.failed) return;
+        const size_t sent = Serial.write(command, length);
+        const bool complete = sent == length && Serial.write(checksum) == 1;
+#ifdef BECA_PANEL_CAPTURE
+        for (size_t i = 0; i < sent; ++i) captureTx.append(command[i]);
+        if (complete) captureTx.append(checksum);
+#endif
+        if (!complete) {
+            // Stop the remaining writes in this batch. The handshake has its
+            // own bounded retry timer for incomplete non-actuator frames.
+            if (command[3] == 0x06) writes.failed = true;
+            network->log()->warning(F("Incomplete UART write"));
+            return;
+        }
+        if (command[3] == 0x06 && length >= 11) writes.sent({command[6], command[7]}, wMillis());
+        if (network->log()->isEnabled(LOG_LEVEL_TRACE))
+            network->log()->trace(F("commandCharsToSerial: %s, ChckSum 0x%02x"),
+                getCommandAsString(length, command).c_str(), checksum);
+    }
+
+    void serviceWrites() {
+        const auto recovery = writes.service(wMillis());
+        if (recovery == WMcuWrites::Recovery::Read) queryAllDPs();
+        else if (recovery == WMcuWrites::Recovery::Resync) startMcuInitialize();
+    }
+
+    bool publishMcuAvailability(bool force) {
+        const bool online = acceptsCommands();
+        if (!force && lastMcuAvailability == static_cast<int>(online)) return true;
+        String topic(network->getMqttTopic());
+        if (!topic.length() || !topic.concat(F("/tele/mcu")) ||
+            !network->publishMqtt(topic.c_str(), online ? "Online" : "Offline", true)) {
+            lastMcuAvailability = -1;
+            return false;
+        }
+        lastMcuAvailability = online;
+        return true;
+    }
+
+    void refreshMqttState() {
+        // Replace the previous boot's retained MCU status before the ESP announces its online LWT.
+        if (!publishMcuAvailability(true)) network->disconnectMqtt();
+        lastScheduleNotify = 0;
+        queryAllDPs();
     }
 
     void queryAllDPs() {
@@ -856,13 +1009,9 @@ public:
     	reportNetworkToMcu(mcuNetworkMode::MCU_NETWORKMODE_NOTCONNECTED);
     }
 	void reportNetworkToMcu(mcuNetworkMode state) {
-		network->logHeap("sending networkMode to MCU");
-		network->log()->trace(F("sending networkMode to Mcu: %d"), state);
 		unsigned char mcuCommand[] = { 0x55, 0xaa, 0x00, 0x03, 0x00, 0x01,
-				(unsigned char)state };
+				static_cast<unsigned char>(state) };
 		commandCharsToSerial(7, mcuCommand);
-		//  unsigned char configCommand[] = { 0x55, 0xAA, 0x00, 0x03, 0x00,
-		//		0x01, 0x00 };
 	}
 
 	void sendActualTimeToBecaRequested(bool localtime) {
@@ -871,44 +1020,189 @@ public:
 	}
 
     void sendActualTimeToBeca(bool localtime) {
-    	//Command: Set date and time
-    	//                       OK YY MM DD HH MM SS Weekday
-    	//DEC:                   01 19 02 15 16 04 18 05
-    	//HEX: 55 AA 00 1C 00 08 01 13 02 0F 10 04 12 05
-    	//DEC:                   01 19 02 20 17 51 44 03
-    	//HEX: 55 AA 00 1C 00 08 01 13 02 14 11 33 2C 03
-    	unsigned long epochTime = (localtime ? wClock->getEpochTimeLocal() : wClock->getEpochTime());
-    	epochTime = epochTime + (getSchedulesDayOffset() * 86400);
-    	byte year = wClock->getYear(epochTime) % 100;
-    	byte month = wClock->getMonth(epochTime);
-    	byte dayOfMonth = wClock->getDay(epochTime);
-    	byte hours = wClock->getHours(epochTime) ;
-    	byte minutes = wClock->getMinutes(epochTime);
-		// Tuya doc says: if localtime is requested: data[6] represents second, from 0 to 15. whaaa? divide by 4?
-		// My BAC-002 and BHT-002 have another behaviour:
-		// if secs is <30 it gets ceiled to 30
-		// everything >59 gets floored to 59
-		// so we set the clock after first ntp-sync to 0 seconds (gets rounded to 30), just to have a valid time immediately
-		// then we renew seconds=0 every 10 seconds
-		// finally we set at second 30 to real seconds (30, not 30/4)
-		// and all further timesettings are executed at second 30
-		// then we have a swiss clock in each room :)
-    	byte secondsDivided = wClock->getSeconds(epochTime) / (localtime ? SECONDS_DIVIDER : 1 );
-    	byte dayOfWeek = getDayOfWeek();
+        if (!wClock->isValidTime()) {
+            sendActualTimeToBecaRequested(localtime);
+            return;
+        }
+        const unsigned long epoch = localtime ? wClock->getEpochTimeLocal() : wClock->getEpochTime();
+        const byte dayOffset = localtime ? getSchedulesDayOffset() : 0;
+        TIME_T time;
+        wClock->BreakTime(epoch + dayOffset * SECS_PER_DAY, time);
+        const byte year = time.year % 100;
+        const byte weekday = time.day_of_week == 1 ? 7 : time.day_of_week - 1;
+        byte divider = 1;
+        if (localtime) divider = SECONDS_DIVIDER;
+        // Some MCUs round early seconds up to 30. Send zero until the scheduled sync at :30.
+        const byte seconds = localtime && timeIsRequestedSendZeroSecs ? 0 : time.second / divider;
 
-		if (timeIsRequestedSendZeroSecs) secondsDivided=0;
-
-		network->log()->trace(F("sendActual%sTimeToBeca %d + %d days: %02d.%02d.%02d %02d:%02d:%02d (/%d=%d) (dow: %d)" ),
-		(localtime ? "Local" : "GMT"), epochTime, getSchedulesDayOffset(), year, month, dayOfMonth, hours, minutes,
-			wClock->getSeconds(epochTime), (localtime ? SECONDS_DIVIDER : 1), secondsDivided, dayOfWeek );
-    	unsigned char sendTimeCommand[] = { 0x55, 0xaa, 0x00, (localtime ?  (char)0x1c : (char)0x0c), 0x00, 0x08,
-    											0x01, year, month, dayOfMonth,
-    											hours, minutes, secondsDivided, dayOfWeek};
-    	commandCharsToSerial(14, sendTimeCommand);
-		lastTimeSent=millis();
+        network->log()->trace(F("sendActual%sTimeToBeca %lu + %d days: %02d.%02d.%02d %02d:%02d:%02d (/%d=%d) (dow: %d)"),
+            localtime ? "Local" : "GMT", epoch, dayOffset, year, time.month, time.day_of_month,
+            time.hour, time.minute, time.second, divider, seconds, weekday);
+        // Tuya 0x0c returns UTC through seconds. Only 0x1c carries a weekday.
+        const byte length = localtime ? 8 : 7;
+        unsigned char command[] = {0x55, 0xaa, 0x00, static_cast<byte>(localtime ? 0x1c : 0x0c),
+            0x00, length, 0x01, year, time.month, time.day_of_month, time.hour, time.minute, seconds, weekday};
+        commandCharsToSerial(6 + length, command);
+        lastTimeSent = wMillis();
     }
 
-    void bindWebServerCalls(AsyncWebServer* webServer) {
+    void printHomeControls(WCheckedPrint* page) override {
+        page->print(F("<section class='dashboard'><div class='fresh'><span role='status'></span><a href='/config'>Refresh</a></div>"));
+        if (writes.pending()) {
+            page->print(F("<p data-pending>Waiting for confirmation. Refresh to check the controller.</p></section>"));
+            return;
+        }
+        if (!controllerReady()) {
+            page->print(getThermostatModel() >= COUNT_DEVICE_MODELS
+                ? F("<p>Controls paused. <a href='/thermostat'>Select the correct model</a>.</p></section>")
+                : F("<p>Waiting for the thermostat controller.</p></section>"));
+            return;
+        }
+        const double temperature = actualTemperature->getDouble();
+        const unsigned minimum = getThermostatModel() == MODEL_BAC_002_ALW ? 10U : 5U;
+        const unsigned arc = temperature > minimum ? (temperature < 35 ?
+            static_cast<unsigned>((temperature - minimum) * 270 / (35 - minimum)) : 270U) : 0U;
+        const char* activity = action->isNull() ? "unknown" : action->c_str();
+        page->format(PSTR("<form method='post' action='/save_control' autocomplete='off'><input type='hidden' name='csrf' value='%s'>"),
+                     network->getCsrfToken());
+        page->format(PSTR("<section class='climate' aria-label='Temperature'><div class='dial' style='--arc:%udeg'><div class='reading'><span>Current temperature</span><strong>"), arc);
+        if (actualTemperature->isNull()) page->print(F("&mdash;"));
+        else page->print(temperature, 1);
+        // The controller can report a floor reading as its control temperature.
+        const bool estimated = !isSupportingHeatingRelay() && !isSupportingCoolingRelay();
+        page->format(PSTR("<small>&deg;C</small></strong><span class='activity' data-state='%s'>%s%s</span>"),
+            activity, estimated && !action->isNull() ? "Est. " : "", activity);
+        if (actualTemperature->isNull()) page->print(F("<span>Check sensor</span>"));
+        const bool editable = !targetTemperature->isReadOnly() && !targetTemperature->isNull();
+        const auto next = nextResumePeriod();
+        char when[24] = {}, fragment[5] = {};
+        if (next.period >= 0) {
+            char prefix[13] = {};
+            if (next.days == 1) strcpy(prefix, "tomorrow ");
+            if (next.days > 1) snprintf(prefix, sizeof prefix, "in %u days ", static_cast<unsigned>(next.days));
+            snprintf(when, sizeof when, "%s%02u:%02u", prefix, next.minute / 60, next.minute % 60);
+            snprintf(fragment, sizeof fragment, "#%c%ch", SCHEDULES_DAYS[next.period / 18], SCHEDULES_PERIODS[(next.period % 18) / 3]);
+        }
+        if (editable) {
+            page->print(F("<span class='confirmed'>Target "));
+            page->print(targetTemperature->getDouble(), 1);
+            page->print(F(" &deg;C</span>"));
+        } else if (targetTemperature->isReadOnly()) {
+            page->print(F("<span class='confirmed'>Target managed by ECO</span>"));
+        } else {
+            page->print(F("<span class='confirmed'>Target unavailable</span>"));
+        }
+        page->print(F("</div></div>"));
+        if (editable) {
+            page->format(PSTR("<div class='target'><label for='target'>Setpoint (&deg;C)</label><div class='stepper'><input id='target' name='targetTemperature' type='number' min='%u' max='35' step='"),
+                         minimum);
+            page->print(getTemperaturePrecision(), 1);
+            page->print(F("' value='"));
+            page->print(targetTemperature->getDouble(), 1);
+            page->print(F("' required></div>"));
+            printApply(page, targetTemperature);
+            page->print(F("</div>"));
+            if (schedulesMode->equalsString(SCHEDULES_MODE_AUTO))
+                page->print(F("<small class='manual'>Setting a target starts manual mode.</small>"));
+        }
+        page->print(F("</section><section class='settings' aria-label='Climate controls'>"));
+        const bool heatingOnly = getThermostatModel() == MODEL_BHT_002_GBLW;
+        for (auto property : {mode, preset, fanMode}) {
+            if (!property || (property == preset && !deviceOn->getBoolean())) continue;
+            const char* current = property->c_str();
+            page->format(PSTR("<div class='choice'><label>%s<select name='%s'>"), heatingOnly ? (property == mode ? "Control" : "Eco") : property->getTitle(), property->getId());
+            for (auto item = property->enumValues(); item; item = item->next) {
+                const char* choice = item->c_str();
+                const char* label = choice;
+                if (heatingOnly && property == mode) {
+                    if (!strcmp(choice, MODE_HEAT)) label = "Manual";
+                    else if (!strcmp(choice, MODE_AUTO)) label = "Schedule";
+                } else if (!heatingOnly && property == mode && !strcmp(choice, MODE_FAN)) {
+                    label = "Fan";
+                } else if (heatingOnly && property == preset) {
+                    label = !strcmp(choice, PRESET_AWAY) ? "On" : "Off";
+                }
+                page->format(PSTR("<option value='%s' %s>%s</option>"), choice, current && strcmp(choice, current) == 0 ? HTTP_SELECTED : "", label);
+            }
+            page->print(F("</select></label>"));
+            printApply(page, property);
+            page->print(F("</div>"));
+            if (property == (heatingOnly ? mode : preset)) {
+                printHomeToggle(page, switchBackToAuto, PSTR("Resume schedule at next period"));
+            }
+        }
+        printHomeToggle(page, locked, PSTR("Keypad lock"));
+        page->format(PSTR("</section></form><a class='program' href='/thermostat_schedules%s' data-when='%s'%s>"),
+                     fragment, when, deviceOn->getBoolean() ? "" : " data-off");
+        printResumeHint(page, next.period, when);
+        page->print(F("<span>Weekly schedule &rarr;</span></a></section>"));
+    }
+
+    static void printHomeToggle(WCheckedPrint* page, WProperty* property, const char* label) {
+        const char* id = property->getId();
+        const bool enabled = property->getBoolean();
+        page->format(PSTR("<input type='hidden' name='%s' value='%s'>"
+                          "<button class='keypad' type='submit' name='apply' value='%s' formnovalidate"
+                          " role='switch' aria-checked='%s'>%s <span aria-hidden='true'>%s</span></button>"),
+                     id, enabled ? "false" : "true", id, enabled ? "true" : "false", label, enabled ? "On" : "Off");
+    }
+
+    void printResumeHint(WCheckedPrint* page, int period, const char* when) {
+        if (period < 0) page->print(F("<small>Next period unavailable</small>"));
+        else {
+            const bool manual = schedulesMode->equalsString(SCHEDULES_MODE_OFF);
+            const bool hold = manual && deviceOn->getBoolean() && !ecoMode->getBoolean();
+            page->format(PSTR("<b><small>%s</small>%s &middot; "), hold ?
+                         (switchBackToAuto->getBoolean() ? "Resumes" : "Next period · hold active") : "Next period", when);
+            page->print(panelToUser(schedules[period + 2]), 1);
+            page->print(F(" &deg;C</b>"));
+        }
+    }
+
+    static void printApply(WCheckedPrint* page, WProperty* property) {
+        page->format(PSTR("<button type='submit' name='apply' value='%s'"), property->getId());
+        if (property->getType() != DOUBLE) page->print(F(" formnovalidate"));
+        page->print(property->getType() == DOUBLE ? F(">Set target</button>") : F(">Apply</button>"));
+    }
+
+    bool submitHomeControl(AsyncWebServerRequest* request) override {
+        // The /save_ dispatcher has already checked POST, authentication and CSRF.
+        if (!controllerReady() || writes.pending()) { request->send(503); return true; }
+        // The script reads back a fresh snapshot after acceptance. Plain
+        // forms use Post/Redirect/Get and never repeat a write on reload.
+        auto accepted = [request]() {
+            if (request->hasParam("controls", false)) request->send(202);
+            else request->redirect(URI_CONFIG, 303);
+        };
+        auto command = request->getParam("apply", true);
+        if (command) {
+            if (command->value() == PROP_SWITCHBACKTOAUTO) {
+                auto field = request->getParam(PROP_SWITCHBACKTOAUTO, true);
+                if (!field || !((field->value().length() == 4 && field->value() == "true") ||
+                                (field->value().length() == 5 && field->value() == "false"))) {
+                    request->send(400); return true;
+                }
+                const bool enabled = field->value() == "true";
+                const int error = saveSettings(enabled);
+                if (error) { request->send(error); return true; }
+                accepted();
+                return true;
+            }
+            for (WProperty* property : {targetTemperature, mode, preset, fanMode, locked}) {
+                if (!property || command->value() != property->getId()) continue;
+                auto field = request->getParam(property->getId(), true);
+                if (field && field->value().length() <= 16 &&
+                    strlen(field->value().c_str()) == field->value().length() && property->parse(field->value())) {
+                    accepted();
+                    return true;
+                }
+            }
+        }
+        request->send_P(400, CT_TEXT_PLAIN, PSTR("Invalid control; reload the page"));
+        return true;
+    }
+
+    void bindWebServerCalls(AsyncWebServer* webServer) override {
     	String deviceBase("/things/");
     	deviceBase.concat(getId());
     	deviceBase.concat("/");
@@ -918,144 +1212,193 @@ public:
 		});
     }
 
-    void handleUnknownMqttCallback(String stat_topic, String partialTopic, String payload, unsigned int length) {
-		network->log()->notice(F("handleUnknownMqttCallback %s|%s|%s" ), stat_topic.c_str(), partialTopic.c_str(), payload.c_str());
-		// {"log":"handleUnknownMqttCallback home/test/stat/things/thermostat/properties / schedules / "}
-    	if (partialTopic.startsWith(SCHEDULES)) {
-    		partialTopic = partialTopic.substring(SCHEDULES.length() + 1);
-    		if (partialTopic.equals("")) {
-				if (length == 0) {
-					//Send actual schedules
-					network->log()->notice(PSTR("Empty payload for schedules -> send schedules..."));
-				} else {
-					//Set schedules
-					network->log()->notice(PSTR("Payload for schedules -> set and send schedules..."));
-					WJsonParser* parser = new WJsonParser();
-					schedulesChanged = false;
-					parser->parse(payload.c_str(), std::bind(&WBecaDevice::processSchedulesKeyValue, this,
-									std::placeholders::_1, std::placeholders::_2));
-					delete parser;
-					if (schedulesChanged) {
-						network->log()->notice(PSTR("Some schedules changed. Write to MCU..."));
-						this->schedulesToMcu();
-					} else {
-						network->log()->notice(PSTR("No schedules changed."));
-					}
-				}
-				sendSchedulesToMqtt();
-    		} else {
-    			//There are still some more topics after properties
-    			network->log()->warning(PSTR("Longer topic for schedules -> not supported yet..."));
-
-    		}
+    // Keep WDevice's virtual callback ABI. The dispatch contract is covered by test_argument_roles.
+    // NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+    void handleUnknownMqttCallback(const String&, const String& partialTopic, const String& payload, unsigned int length) override {
+        if (partialTopic == SCHEDULES || partialTopic == "schedules/") {
+            if (!receivedSchedules()) return;
+            if (length) {
+                WJsonParser parser;
+                byte previous[sizeof(schedules)];
+                memcpy(previous, schedules, sizeof(schedules));
+                schedulesChanged = false;
+                const bool valid = parser.parse(payload.c_str(),
+                    [this](const char* key, const char* value) { processSchedulesKeyValue(key, value); },
+                    [this](const char* key, const char* value) { return validSchedulesKeyValue(key, value); });
+                if (!valid || !validSchedulesOrder()) {
+                    memcpy(schedules, previous, sizeof(schedules));
+                    schedulesChanged = false;
+                    network->log()->warning(F("Invalid schedule command ignored"));
+                    return;
+                }
+                if (schedulesChanged) {
+                    schedulesToMcu();
+                    return; // Publish only after the MCU reports its program.
+                }
+            }
+            sendSchedulesToMqtt();
     	} else if (partialTopic.equals(MCUCOMMAND)) {
 			//send to MCU
-			network->log()->notice(PSTR("Received %s: %s"), MCUCOMMAND.c_str(), payload.c_str());
 			commandHexStrToSerial(payload);
 		} else if (partialTopic.equals("wifiap")) {
-			network->log()->notice(PSTR("setDesiredModeAp"));
 			network->setDesiredModeAp();
 		} else if (partialTopic.equals("wififallback")) {
-			network->log()->notice(PSTR("setDesiredModeAp"));
 			network->setDesiredModeFallback();
-		} else if (partialTopic.equals("wfistation")) {
-			network->log()->notice(PSTR("setDesiredModeStation"));
+		} else if (partialTopic.equals("wifistation") || partialTopic.equals("wfistation")) {
 			network->setDesiredModeStation();
 		}
     }
 
-	void sendSchedulesToMqtt(){
+	bool sendSchedulesToMqtt(){
+        if (!receivedSchedules()) return false;
 		WStringStream* response = network->getMQTTResponseStream();
 		WJson json(response);
-		json.beginObject();
-		this->toJsonSchedules(&json, 0);// SCHEDULE_WORKDAY);
-		this->toJsonSchedules(&json, 1);// SCHEDULE_SATURDAY);
-		this->toJsonSchedules(&json, 2);// SCHEDULE_SUNDAY);
-		json.endObject();
-		String stat_topic = network->getMqttTopic() + (String)"/" + String(MQTT_STAT) + (String)"/things/" + String(getId()) + (String)"/";
-		network->publishMqtt((stat_topic+SCHEDULES).c_str(), response);
+        writeSchedulesJson(json);
+        String topic;
+        return network->mqttStatePrefix(topic, getId()) && topic.concat(SCHEDULES)
+            && network->publishMqtt(topic.c_str(), response);
 	}
 
 
-	int getSchedulesPeriod(const char* key) {
-		if (strlen(key) == 3) {
-			for (int i = 0; i < 6; i++) {
-				if (SCHEDULES_PERIODS[i] == key[1]) {
-					return i;
-					break;
-				}
-			}
-		}
-		return -1;
-	}
-
-	int getSchedulesStartAddress(const char* key, byte period) {
-		if (strlen(key) == 3) {
-			if (key[0] == SCHEDULES_DAYS[0]) {
-				return 0;
-			} else if (key[0] == SCHEDULES_DAYS[1]) {
-				return 18;
-			} else if (key[0] == SCHEDULES_DAYS[2]) {
-				return 36;
-			}
-		}
-		return -1;
-	}
-
-	String getSchedulesValue(const char* key) {
-		char buf[8];
-		size_t size = sizeof buf;
-		buf[0]=0;
-		byte period;
-		byte startAddr;
-		if ((period = getSchedulesPeriod(key))<0) return String(buf);
-		if ((startAddr = getSchedulesStartAddress(key, period))<0) return String(buf);
-		if (key[2] == 'h') {
-			snprintf(buf, size-1, "%02d:%02d", (int)schedules[startAddr + period * 3 + 1], (int)schedules[startAddr + period * 3 + 0] );
-		} else if (key[2] == 't') {
-			//temperature
-			char str_temp[6];
-			double val = (double)(schedules[startAddr + period * 3 + 2]) / 2.0f;
-			dtostrf(val, 4, 1, str_temp);
-			snprintf(buf, size-1, "%s", str_temp );
-		}
-		//network->log()->verbose(PSTR("getSch %s->%s"), key, buf);
-		return String(buf);
-	}
-    void processSchedulesKeyValue(const char* key, const char* value) {
-		//network->log()->verbose(PSTR("Process key '%s', value '%s'"), key, value);
-		byte period;
-		byte startAddr;
-		if ((period = getSchedulesPeriod(key))<0) return;
-		if ((startAddr = getSchedulesStartAddress(key, period))<0) return;
-		//network->log()->verbose(PSTR("Process period: %d, startAddr: %d"), period, startAddr);
-		if (key[2] == 'h') {
-			//hour
-			String timeStr = String(value);
-			timeStr = (timeStr.length() == 4 ? "0" + timeStr : timeStr);
-			byte hh = timeStr.substring(0, 2).toInt();
-			byte mm = timeStr.substring(3, 5).toInt();
-			schedulesChanged = schedulesChanged || (schedules[startAddr + period * 3 + 1] != hh);
-			schedules[startAddr + period * 3 + 1] = hh;
-			schedulesChanged = schedulesChanged || (schedules[startAddr + period * 3 + 0] != mm);
-			schedules[startAddr + period * 3 + 0] = mm;
-		} else if (key[2] == 't') {
-			//temperature
-			byte tt = (int) (atof(value) * getTemperatureFactor());
-			schedulesChanged = schedulesChanged || (schedules[startAddr + period * 3 + 2] != tt);
-			schedules[startAddr + period * 3 + 2] = tt;
-		}
+    static int getSchedulesPeriod(const char* key) {
+        if (!key || strlen(key) != 3 || key[1] < '1' || key[1] > '6') return -1;
+        return key[1] - '1';
     }
 
+    // One group per weekday class, six [minute, hour, temperature] records.
+    static int getSchedulesStartAddress(const char* key) {
+        const int period = getSchedulesPeriod(key);
+        if (period < 0) return -1;
+        const char* group = strchr(SCHEDULES_DAYS, key[0]);
+        return group ? static_cast<int>(group - SCHEDULES_DAYS) * 18 + period * 3 : -1;
+    }
+
+    String getSchedulesValue(const char* key) {
+        const int start = getSchedulesStartAddress(key);
+        if (start < 0) return {};
+        char buf[8];
+        if (key[2] == 'h') {
+            snprintf(buf, sizeof buf, "%02u:%02u", static_cast<unsigned>(schedules[start + 1]),
+                     static_cast<unsigned>(schedules[start]));
+        } else if (key[2] == 't') {
+            dtostrf(panelToUser(schedules[start + 2]), 0, 1, buf);
+        } else return {};
+        return String(buf);
+    }
+    // Exact contents and interpretation of the program shown by this form.
+    void scheduleBaseline(char* out) {
+        const byte profile[] = {static_cast<byte>(getThermostatModel()),
+            static_cast<byte>(getTemperatureFactor()), getSchedulesDayOffset()};
+        auto append = [&out](byte b) {
+            static const char digits[] = "0123456789abcdef";
+            *out++ = digits[b >> 4U];
+            *out++ = digits[b & 15U];
+        };
+        for (byte b : profile) append(b);
+        for (byte b : schedules) append(b);
+        append(static_cast<byte>(calibrationSteps));
+        *out = 0;
+    }
+
+    void printScheduleConflict(AsyncWebServerRequest* request, WCheckedPrint* page) {
+        page->print(F("<p>The program changed or this form has expired. Nothing was sent. "
+                      "<a href='/thermostat_schedules' target='_blank' rel='noopener'>Open the current program in a new tab</a> "
+                      "and use your draft below to review your edits.</p>"
+                      "<table id='conflict'><caption>Program comparison (time / &deg;C)</caption>"
+                      "<tr><th scope='col'>Group / period</th><th scope='col'>Your draft</th><th scope='col'>Current</th></tr>"));
+        const char* groups[] = {"Days 1–5", "Day 6", "Day 7"};
+        for (const char* day = SCHEDULES_DAYS; *day; ++day) {
+            for (const char* period = SCHEDULES_PERIODS; *period; ++period) {
+                char key[] = {*day, *period, 'h', 0};
+                page->format(PSTR("<tr><th scope='row'>%s / %c</th><td>"), groups[day - SCHEDULES_DAYS], *period);
+                for (char kind : {'h', 't'}) {
+                    key[2] = kind;
+                    const String value = getValueOrEmpty(request, key);
+                    if (kind == 't') page->print(F(" / "));
+                    // Only display short numeric form values, including exponent notation.
+                    if (value.length() && value.length() <= 16 &&
+                        strspn(value.c_str(), "0123456789:.eE+-") == value.length()) page->print(value);
+                    else page->print(F("—"));
+                }
+                key[2] = 'h';
+                String time = getSchedulesValue(key);
+                key[2] = 't';
+                page->format(PSTR("</td><td>%s / %s</td></tr>"), time.c_str(), getSchedulesValue(key).c_str());
+            }
+        }
+        page->format(PSTR("</table><script defer src='/program.js?d4-%s'></script>"), VERSION);
+    }
+
+    bool validSchedulesKeyValue(const char* key, const char* value, byte* encoded = nullptr) {
+        const int start = getSchedulesStartAddress(key);
+        if (!value || start < 0) return false;
+        if (key[2] == 'h') {
+            const size_t length = strlen(value);
+            const size_t colon = length == 4 ? 1 : 2;
+            if ((length != 4 && length != 5) || value[colon] != ':') return false;
+            for (size_t i = 0; i < length; ++i)
+                if (i != colon && (value[i] < '0' || value[i] > '9')) return false;
+            const int hour = (colon == 2 ? (value[0] - '0') * 10 : 0) + (value[colon - 1] - '0');
+            const int minute = (value[colon + 1] - '0') * 10 + (value[colon + 2] - '0');
+            if (hour >= 24 || minute >= 60) return false;
+            if (encoded) {
+                encoded[0] = static_cast<byte>(minute);
+                encoded[1] = static_cast<byte>(hour);
+            }
+            return true;
+        }
+        if (key[2] != 't' || !*value) return false;
+        char* end;
+        const double temperature = strtod(value, &end);
+        // The widest panel range (5–45 °C) plus the widest calibration.
+        if (end == value || *end || !std::isfinite(temperature) || temperature < 0 || temperature > 50) return false;
+        const double exact = temperature * getTemperatureFactor();
+        const int32_t raw = userToPanel(temperature);
+        const double panelDegrees = raw / getTemperatureFactor();
+        if (panelDegrees < 5 || panelDegrees > 45 || raw > 255 || fabs(exact - round(exact)) >= 0.001) return false;
+        // A 36-field form includes unedited panel-only values. Never let a
+        // copy, a draft or an MQTT update introduce one in another slot.
+        if ((temperature < minimumTarget() || temperature > 35 || raw < lowestPanelTarget() || raw > highestPanelTarget()) &&
+            raw != schedules[start + 2]) return false;
+        if (encoded) encoded[0] = static_cast<byte>(raw);
+        return true;
+    }
+    bool validSchedulesOrder(const byte* program = nullptr) const {
+        if (!program) program = schedules;
+        for (unsigned day = 0; day < 3; ++day) {
+            int previous = -1;
+            for (unsigned period = 0; period < 6; ++period) {
+                const unsigned index = day * 18 + period * 3;
+                if (program[index] > 59 || program[index + 1] > 23) return false;
+                const int minute = program[index + 1] * 60 + program[index];
+                if (minute < previous && !(period == 5 && minute == 0)) return false;
+                previous = minute;
+            }
+        }
+        return true;
+    }
+
+    bool processSchedulesKeyValue(const char* key, const char* value) {
+        byte encoded[2];
+        if (!validSchedulesKeyValue(key, value, encoded)) return false;
+        const bool time = key[2] == 'h';
+        byte* field = schedules + getSchedulesStartAddress(key) + (time ? 0 : 2);
+        const size_t size = time ? 2 : 1;
+        if (memcmp(field, encoded, size) != 0) {
+            schedulesChanged = true;
+            memcpy(field, encoded, size);
+        }
+        return true;
+    }
     void sendSchedules(AsyncWebServerRequest* request) {
-    	WStringStream* response = network->getMQTTResponseStream();
-    	WJson json(response);
-    	json.beginObject();
-    	this->toJsonSchedules(&json, 0);// SCHEDULE_WORKDAY);
-    	this->toJsonSchedules(&json, 1);// SCHEDULE_SATURDAY);
-    	this->toJsonSchedules(&json, 2);// SCHEDULE_SUNDAY);
-    	json.endObject();
-		request->send(200, APPLICATION_JSON, response->c_str());
+        if (!receivedSchedules()) { request->send(503, APPLICATION_JSON, "{\"error\":\"Schedules not available\"}"); return; }
+        network->sendJson(request, [this](WJson& json) { writeSchedulesJson(json); });
+    }
+
+    void writeSchedulesJson(WJson& json) {
+        json.beginObject();
+        for (byte day = 0; day < 3; ++day) toJsonSchedules(&json, day);
+        json.endObject();
     }
 
     virtual void toJsonSchedules(WJson* json, byte schedulesDay) {
@@ -1070,29 +1413,30 @@ public:
 			startAddr = 36;
 			dayChar = SCHEDULES_DAYS[2];
 			break;
+		default:
+            // Day group 0 and unsupported groups retain the workday defaults.
+            break;
 		}
-    	char timeStr[6];
-    	timeStr[5] = '\0';
-    	char* buffer = new char[4];
+            char timeStr[8];
+        char buffer[4];
     	buffer[0] = dayChar;
     	buffer[3] = '\0';
     	for (int i = 0; i < 6; i++) {
     		buffer[1] = SCHEDULES_PERIODS[i];
-    		sprintf(timeStr, "%02d:%02d", schedules[startAddr + i * 3 + 1], schedules[startAddr + i * 3 + 0]);
+		snprintf(timeStr, sizeof(timeStr), "%02d:%02d", schedules[startAddr + i * 3 + 1], schedules[startAddr + i * 3 + 0]);
     		buffer[2] = 'h';
     		json->propertyString(buffer, timeStr);
     		buffer[2] = 't';
-    		json->propertyDouble(buffer, (double) schedules[startAddr + i * 3 + 2]	/ getTemperatureFactor());
+    		json->propertyDouble(buffer, panelToUser(schedules[startAddr + i * 3 + 2]));
     	}
-    	delete[] buffer;
     }
 
 	void setOnConfigurationRequest(THandlerFunction onConfigurationRequest) {
-		this->onConfigurationRequest = onConfigurationRequest;
+		this->onConfigurationRequest = std::move(onConfigurationRequest);
 	}
 	
 	void setOnPowerButtonOn(THandlerFunction onPowerButtonOn) {
-		this->onPowerButtonOn = onPowerButtonOn;
+		this->onPowerButtonOn = std::move(onPowerButtonOn);
 	}
 
     void schedulesToMcu() {
@@ -1151,7 +1495,6 @@ public:
 
     void fanModeToMcu(WProperty* property) {
     	if ((fanMode != nullptr) && (!this->receivingDataFromMcu)) {
-			network->log()->notice(F("fanModeToMcu"));
     		byte dt = this->getFanModeAsByte();
     		if (dt != 0xFF) {
     			//send to device
@@ -1188,7 +1531,6 @@ public:
 
     void systemModeToMcu(WProperty* property) {
     	if ((systemMode != nullptr) && (!this->receivingDataFromMcu)) {
-			network->log()->notice(F("systemModeToMcu"));
     		byte dt = this->getSystemModeAsByte();
     		if (dt != 0xFF) {
     			//send to device
@@ -1198,10 +1540,12 @@ public:
     			unsigned char deviceOnCommand[] = { 0x55, 0xAA, 0x00, 0x06, 0x00, 0x05,
     												0x66, 0x04, 0x00, 0x01, dt};
     			commandCharsToSerial(11, deviceOnCommand);
-				updateCurrentSchedulePeriod();
-				updateTargetTemperature();
     		}
     	}
+        if (systemMode != nullptr) {
+            updateCurrentSchedulePeriod();
+            updateTargetTemperature();
+        }
     }
 
 	bool isMcuInitialized(){
@@ -1209,196 +1553,388 @@ public:
 	}
 
 
-	void startMcuInitialize(){
-		network->log()->warning(F("startMcuInitialize"));
-		this->mcuInitialized=false;
-		this->mcuInitializeState=1;
-	}
+    void startMcuInitialize() {
+        mcuInitialized = false;
+        mcuInitializeState = 1;
+        writes = {};
+        panel = {};
+        lastScheduleTime = 0;
+        if (actualFloorTemperature && !actualFloorTemperature->isNull()) {
+            actualFloorTemperature->setNull();
+            actualFloorTemperature->setChanged(); // Clear the former retained reading after resync.
+        }
+        // Partial edits must use a schedule received from this MCU session.
+        schedulesDataPoint = 0;
+        currentSchedulePeriod = -1;
+        lastScheduleNotify = 0;
+        for (bool& ready : receivedStates) ready = false;
+        lastMcuAttempt = 0;
+        mcuRetryCount = 0;
+        notifyState(); // Publish the first complete snapshot even if all DPs match.
+        network->log()->warning(F("startMcuInitialize"));
+    }
 
-	void mcuInitialize(){
-		if (!this->receivingDataFromMcu) {
-			switch (mcuInitializeState){
-			case 1:
-				network->log()->notice(F("Query Product Information"));
-				//send to device 
-				//Query Product Information:   55 aa 00 01 00 00
-				{
-					unsigned char mcuCommand[] = { 0x55, 0xAA, 0x00, 0x01, 0x00, 0x00 };
-					commandCharsToSerial(6, mcuCommand);
-				}
-				mcuInitializeState++;
-				break;
-			case 2:
-				/* wait for answer of 1 */
-				break;
-			case 3:
-				network->log()->notice(F("Query the MCU working mode."));
-				//send to device 
-				//Query Product Information:   55 aa 00 02 00 00
-				{
-					unsigned char mcuCommand[] = { 0x55, 0xAA, 0x00, 0x02, 0x00, 0x00 };
-					commandCharsToSerial(6, mcuCommand);
-				}
-				mcuInitializeState++;
-				mcuInitializeState=5; // FIXME HY08WE: no answer from MCU on Working Mode Query 
-				break;
-			case 4:
-				/* wait for answer of 3 */
-				break;
-			case 5:
-				network->log()->notice(F("Query all DPs."));
-				//send to device 
-				//Query Product Information:   55 aa 00 08 00 00
-				queryAllDPs();
-				mcuInitializeState++;
-				break;
-			case 6:
-				/* wait for answer of 5 */
-				break;
+    void mcuInitialize() {
+        if (receivingDataFromMcu) return;
+        const unsigned long now = wMillis();
+        if (mcuInitializeState == 2 || mcuInitializeState == 6) {
+            const unsigned long timeout = mcuRetryCount >= 3 ? 30000UL : 3000UL;
+            if (now - lastMcuAttempt < timeout) return;
+            if (++mcuRetryCount > 3) mcuRetryCount = 0;
+            mcuInitializeState = mcuInitializeState == 2 ? 1 : 5;
+        }
 
-			case 7:
-				/* all done */
-				mcuInitialized=true;
-				this->mcuInitializeState=0;
-				network->log()->notice(F("mcuInitialized"));
-				updateTargetTemperature();
-				updateModeAndAction();
-				break;
+        // Set the wait state before issuing a query. Logging may service the
+        // UART and deliver a reply (or a controller restart) synchronously.
+        lastMcuAttempt = now;
+        switch (mcuInitializeState) {
+        case 1:
+        case 3: {
+            const bool product = mcuInitializeState == 1;
+            // Keep the legacy state numbers. HY08WE skips the 0x02 reply.
+            mcuInitializeState = product ? 2 : 5;
+            network->log()->notice(product ? F("Query product") : F("Query working mode"));
+            byte command[] = {0x55, 0xAA, 0x00, static_cast<byte>(product ? 1 : 2), 0x00, 0x00};
+            commandCharsToSerial(sizeof(command), command);
+            break;
+        }
+        case 5:
+            mcuInitializeState = 6;
+            network->log()->notice(F("Query all DPs"));
+            queryAllDPs();
+            break;
+        case 7:
+            mcuInitialized = true;
+            mcuInitializeState = 0;
+            network->log()->notice(F("MCU ready"));
+            updateTargetTemperature();
+            updateModeAndAction();
+            break;
+        default:
+            break;
+        }
+    }
 
-			}
-		}
+    // Several public properties control the same MCU datapoints. Accumulate
+    // requirements without running setters, independent of JSON member order.
+    bool planWrite(WProperty* property, const char* text, WWritePlan& plan) override {
+        constexpr unsigned On = 1, Off = 2, Auto = 4, Manual = 8, Eco = 16, Normal = 32;
+        constexpr unsigned Heat = 64, Cool = 128, Fan = 256, Calibrate = 512, Lock = 1024;
+        const bool bac = getThermostatModel() == MODEL_BAC_002_ALW;
+        unsigned flags = plan.flags;
+        // A calibration rewrites the setpoint and program. Its meaning would
+        // depend on member order if combined with another climate command.
+        if (flags & Calibrate) return false;
+        if (property == temperatureOffset) {
+            // Refuse here too, so that an HTTP client never sees "accepted".
+            if (flags || plan.last || writes.pending()) return false;
+            flags |= Calibrate;
+        } else if (property == targetTemperature) {
+            plan.last = property;
+            flags |= Manual;
+        } else if (property->isReadOnly()) return false;
+        else if (property == deviceOn) flags |= !strcasecmp(text, "true") ? On : Off;
+        else if (property == locked) flags |= Lock;  // Its pending write would refuse a calibration.
+        else if (property == ecoMode) flags |= !strcasecmp(text, "true") ? Eco : Normal;
+        else if (property == schedulesMode) flags |= !strcmp(text, SCHEDULES_MODE_AUTO) ? Auto : Manual;
+        else if (property == mode || property == systemMode) {
+            const bool off = !strcmp(text, MODE_OFF);
+            if (property == mode) flags |= off ? Off : On;
+            if (!off) {
+                if (!bac) flags |= !strcmp(text, MODE_AUTO) ? Auto : Manual;
+                else flags |= !strcmp(text, MODE_HEAT) ? Heat : !strcmp(text, MODE_COOL) ? Cool : Fan;
+            }
+        } else if (property == holdState || property == preset) {
+            // A preset command is ignored by an unpowered thermostat.
+            if (property == preset) {
+                if (!deviceOn->getBoolean()) return false;
+                flags |= On;
+            }
+            if (!strcmp(text, HOLD_STATE_ECO) || !strcmp(text, PRESET_AWAY)) flags |= Eco;
+            else {
+                flags |= Normal;
+                if (!strcmp(text, HOLD_STATE_SCHEDULER)) flags |= Auto;
+                else if (!strcmp(text, HOLD_STATE_MANUAL) || (bac && property == preset)) flags |= Manual;
+            }
+        }
+        plan.flags = static_cast<uint16_t>(flags);
+        const unsigned system = flags & (Heat | Cool | Fan);
+        plan.ready = !plan.last || (!targetTemperature->isReadOnly() || (flags & Normal));
+        // The first three pairs occupy adjacent bits. Reject both members
+        // of any pair, multiple system modes, or an ECO setpoint.
+        return !(flags & (flags >> 1U) & (On | Auto | Eco)) &&
+               !(system & (system - 1)) && !(plan.last && (flags & Eco));
+    }
 
-	}
+    bool acceptsCommands() override {
+        return getThermostatModel() < COUNT_DEVICE_MODELS && !writes.failed &&
+               (network->isDebug() || controllerReady());
+    }
 
-    bool isDeviceStateComplete() {
-    	if (network->isDebug()) {
-    		return true;
-    	}
-    	for (int i = 0; i < STATE_COMPLETE; i++) {
-    		if (receivedStates[i] == false) {
-    			return false;
-    		}
-    	}
-    	return true;
+    bool isDeviceStateComplete() override {
+        return !writes.pending() && acceptsCommands();
+    }
+
+    void toJsonValues(WJson* json, WPropertyVisibility visibility) override {
+        WDevice::toJsonValues(json, visibility);
+        if (visibility == MQTT)
+            json->propertyString("actionSource", isSupportingHeatingRelay() || isSupportingCoolingRelay() ?
+                                  "gpio" : "estimate");
+    }
+
+    bool controllerReady() {
+        return mcuInitialized && wMillis() - lastMcuReceived <= 60000UL && receivedRequiredReports();
+    }
+
+    bool receivedRequiredReports() {
+        for (unsigned i = 0; i < STATE_COMPLETE; ++i)
+            if (!receivedStates[i]) return false;
+        return getThermostatModel() != MODEL_BAC_002_ALW ||
+            (receivedStates[STATE_COMPLETE] && receivedStates[STATE_COMPLETE + 1]);
     }
 
     byte getSchedulesDayOffset() {
-    	return schedulesDayOffset->getByte();
+        // A legacy byte such as 0xff would add 255 days to the MCU date.
+        // Use the default week without rewriting the saved image.
+        const byte days = schedulesDayOffset->getByte();
+        return days < 7 ? days : 0;
+    }
+
+    // Discovery templates contain only %s fields. Escape directly into the final
+    // packet so a reconnect does not require a second payload-sized allocation.
+    bool writeDiscoveryTemplate(WStringStream& output, PGM_P format,
+                                std::initializer_list<const char*> values) {
+        WJson json(&output);
+        auto value = values.begin();
+        while (const char c = pgm_read_byte(format++)) {
+            if (c != '%') {
+                if (!output.write(static_cast<uint8_t>(c))) return false;
+                continue;
+            }
+            if (pgm_read_byte(format++) != 's' || value == values.end() || !*value) return false;
+            json.streamPrintQuoted(&output, *value++);
+            if (output.overflowed()) return false;
+        }
+        return value == values.end() && !output.overflowed();
+    }
+
+    String discoveryId(const char* suffix) {
+        const char* configured = network->getIdx();
+        bool valid = configured && *configured;
+        for (const char* p = configured; valid && *p; ++p) {
+            const char c = *p;
+            valid = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '_' || c == '-';
+        }
+        // Select the identity before allocating: a failed copy must not create a second entity.
+        String id = valid ? String(configured) : network->getMacAddress();
+        if (!valid) id.replace(":", "");
+        if (!id.length() || !id.concat(suffix)) return String();
+        return id;
     }
 
 	bool sendMqttHassAutodiscover(bool removeDiscovery){
 		if (!hasDevicesWithHassAutodiscoverSupport()) return true;
+        bool sent = removeDiscovery || publishMcuAvailability(true);
 		network->log()->notice(F("sendMqttHassAutodiscover-%s"), (removeDiscovery ? "remove" : "add"));
-		// https://www.home-assistant.io/docs/mqtt/discovery/
-		String topic=F("homeassistant/climate/");
-		String unique_id = (String)network->getIdx();
-		unique_id.concat(F("_climate"));
-		topic.concat(unique_id);
-		topic.concat(F("/config"));
-		WStringStream* response = network->getMQTTResponseStream();
-		response->flush();
-		char str_temp[6];
-		dtostrf(this->temperaturePrecision->getDouble(), 3, 1, str_temp);
-		if (!removeDiscovery){
-			if (getThermostatModel() == MODEL_BHT_002_GBLW ){
-				response->printf_P(MQTT_HASS_AUTODISCOVERY_CLIMATE,
-					network->getIdx(),
-					unique_id.c_str(),
-					network->getMacAddress().c_str(),
-					network->getIdx(),
-					network->getApplicationName().c_str(),
-					network->getFirmwareVersion().c_str(),
-					network->getMqttTopic(),
-					str_temp 
-				);
-			} else if (getThermostatModel() == MODEL_BAC_002_ALW ){
-				response->printf_P(MQTT_HASS_AUTODISCOVERY_AIRCO,
-					network->getIdx(),
-					unique_id.c_str(),
-					network->getMacAddress().c_str(),
-					network->getIdx(),
-					network->getApplicationName().c_str(),
-					network->getFirmwareVersion().c_str(),
-					network->getMqttTopic(),
-					str_temp 
-				);
-			}
-		}
-		if (!network->publishMqtt(topic.c_str(), response, true)) return false;
-		response->flush();
+        // Discovery runs on the sketch loop. Reuse the normal state buffer
+        // and allocate extra space only for an unusually long climate payload.
+        WStringStream& buffer = *network->getMQTTResponseStream();
+        auto publishConfig = [&](const char* component, const String& id, WStringStream& output) {
+            String topic;
+            if (!id.length() || output.overflowed() || !topic.concat(F("homeassistant/")) ||
+                !topic.concat(component) || !topic.concat("/") || !topic.concat(id) ||
+                !topic.concat(F("/config"))) return false;
+            return network->publishMqtt(topic.c_str(), &output, true);
+        };
+        String id = discoveryId("_climate");
+        const bool heating = getThermostatModel() == MODEL_BHT_002_GBLW;
+        const bool cooling = getThermostatModel() == MODEL_BAC_002_ALW;
+        String firmware, mac;
+        if (!removeDiscovery) {
+            firmware = network->getFirmwareVersion();
+            mac = network->getMacAddress();
+            if (!firmware.length() || !mac.length()) return false;
+            if (heating || cooling) {
+                const String name = network->getApplicationName();
+                const String ip = network->getDeviceIp().toString();
+                if (!name.length() || !ip.length()) return false;
+                char precision[6];
+                dtostrf(getTemperaturePrecision(), 3, 1, precision);
+                auto climate = [&](WStringStream& output) {
+                    return writeDiscoveryTemplate(output, DISCOVERY_CLIMATE,
+                        {id.c_str(), firmware.c_str(), mac.c_str(), network->getIdx(), name.c_str(),
+                         firmware.c_str(), ip.c_str(), network->getMqttTopic()}) &&
+                        writeDiscoveryTemplate(output, DISCOVERY_MCU_AVAILABLE, {}) &&
+                        writeDiscoveryTemplate(output, DISCOVERY_CLIMATE_STATE, {}) &&
+                        writeDiscoveryTemplate(output, heating ? DISCOVERY_HEAT : DISCOVERY_FAN_COIL, {precision, precision});
+                };
+                if (climate(buffer)) {
+                    sent = publishConfig("climate", id, buffer) && sent;
+                } else {
+                    if (!buffer.overflowed()) return false;
+                    WStringStream large(SIZE_JSON_PACKET - 128);
+                    if (!climate(large)) return false;
+                    sent = publishConfig("climate", id, large) && sent;
+                }
+            }
+        }
+        if (removeDiscovery || (!heating && !cooling)) sent = publishConfig("climate", id, buffer) && sent;
 
-		unique_id = (String)network->getIdx();
-		unique_id.concat(F("_sensor"));
-		topic=F("homeassistant/sensor/"); 
-		topic.concat(unique_id);
-		topic.concat(F("/config"));
-		if (!removeDiscovery){
-				response->printf_P(MQTT_HASS_AUTODISCOVERY_SENSOR,
-				network->getIdx(),
-				unique_id.c_str(),
-				network->getMacAddress().c_str(),
-				network->getMqttTopic()
-			);
-		}
-		if (!network->publishMqtt(topic.c_str(), response, true)) return false;
-		response->flush();
-
-		if (this->floorSensor->getBoolean()){
-			unique_id = (String)network->getIdx();
-			unique_id.concat(F("_floorsensor"));
-			topic=F("homeassistant/sensor/"); 
-			topic.concat(unique_id);
-			topic.concat(F("/config"));
-			if (!removeDiscovery){
-				response->printf_P(MQTT_HASS_AUTODISCOVERY_SENSORFLOOR,
-					network->getIdx(),
-					unique_id.c_str(),
-					network->getMacAddress().c_str(),
-					network->getMqttTopic()
-				);
-			}
-			if (!network->publishMqtt(topic.c_str(), response, true)) return false;
-			response->flush();
-		}
-
-		unique_id = (String)network->getIdx();
-		unique_id.concat(F("_rssi"));
-		topic=F("homeassistant/sensor/"); 
-		topic.concat(unique_id);
-		topic.concat(F("/config"));
-		if (!removeDiscovery){
-			response->printf_P(MQTT_HASS_AUTODISCOVERY_SENSORRSSI,
-				network->getIdx(),
-				unique_id.c_str(),
-				network->getMacAddress().c_str(),
-				network->getMqttTopic()
-			);
-		}
-		if (!network->publishMqtt(topic.c_str(), response, true)) return false;
-		response->flush();
-		return true;
+        // Keep the table in flash. Only one row is needed on the stack, even
+        // when publishing discovery over a slow broker connection.
+        struct Entity {
+            const char* component;
+            const char* suffix;
+            const char* name;
+            PGM_P availability;
+            PGM_P format;
+            const char* switchProperty;
+        };
+        // All pointers must be constant expressions. In particular PSTR()
+        // inside this initializer can produce first-use stores to flash.
+        static constexpr Entity entities[] PROGMEM = {
+            {"sensor", "_sensor", "Temperature", DISCOVERY_MCU_AVAILABLE, DISCOVERY_SENSOR, nullptr},
+            {"sensor", "_floorsensor", "Temperature Floor", DISCOVERY_MCU_AVAILABLE, DISCOVERY_SENSORFLOOR, nullptr},
+            {"sensor", "_rssi", "WiFi RSSI", DISCOVERY_WIFI_AVAILABLE, DISCOVERY_SENSORRSSI, nullptr},
+            {"sensor", "_ip", "IP", DISCOVERY_WIFI_AVAILABLE, DISCOVERY_SENSORIP, nullptr},
+            {"number", "_temperature_offset", "Temperature offset", DISCOVERY_MCU_AVAILABLE, DISCOVERY_CALIBRATION, nullptr},
+            {"switch", "_keypad_lock", "Keypad lock", DISCOVERY_MCU_AVAILABLE, DISCOVERY_LOCK_ICON, "locked"},
+            {"switch", "_resume_schedule", "Resume schedule at next period", DISCOVERY_MCU_AVAILABLE,
+                DISCOVERY_CONFIG, PROP_SWITCHBACKTOAUTO},
+            {"binary_sensor", "_mcu", "MCU connection", DISCOVERY_DIAGNOSTIC, DISCOVERY_MCU, nullptr},
+            {"sensor", "_reset_reason", "Reset reason", DISCOVERY_DIAGNOSTIC, DISCOVERY_RESET, nullptr},
+            {"sensor", "_free_heap", "Free heap", DISCOVERY_DIAGNOSTIC, DISCOVERY_HEAP, nullptr}
+        };
+        for (const auto& row : entities) {
+            Entity entity;
+            memcpy_P(&entity, &row, sizeof(entity));
+            buffer.flush();
+            id = discoveryId(entity.suffix);
+            const bool missingFloor = entity.format == DISCOVERY_SENSORFLOOR && !(heating && floorConfigured);
+            if (!removeDiscovery && !missingFloor) {
+                if (!writeDiscoveryTemplate(buffer, DISCOVERY_ENTITY,
+                        {entity.name, id.c_str(), firmware.c_str(), mac.c_str(), network->getMqttTopic()}) ||
+                    (entity.availability == DISCOVERY_DIAGNOSTIC && !writeDiscoveryTemplate(buffer, DISCOVERY_WIFI_AVAILABLE, {})) ||
+                    !writeDiscoveryTemplate(buffer, entity.availability, {})) return false;
+                if (entity.format == DISCOVERY_CALIBRATION) {
+                    char step[6];
+                    dtostrf(getTemperaturePrecision(), 3, 1, step);
+                    if (!writeDiscoveryTemplate(buffer, entity.format, {step})) return false;
+                } else if (!writeDiscoveryTemplate(buffer, entity.format, {})) return false;
+                if (entity.switchProperty && !writeDiscoveryTemplate(buffer, DISCOVERY_SWITCH,
+                        {entity.switchProperty, entity.switchProperty})) return false;
+            }
+            sent = publishConfig(entity.component, id, buffer) && sent;
+        }
+		return sent;
 	}
 
 protected:
 
     byte getThermostatModel() {
-    	return this->thermostatModel->getByte();
+        return activeThermostatModel;
     }
 
     bool isSupportingHeatingRelay() {
-        return this->supportingHeatingRelay->getBoolean();
+        return supportingHeatingRelay;
     }
 
     bool isSupportingCoolingRelay() {
-        return this->supportingCoolingRelay->getBoolean();
+        return supportingCoolingRelay;
     }
 
-	float getTemperaturePrecision() {
-		return this->temperaturePrecision->getDouble();
+    void configureSensors(byte flags) {
+        floorConfigured = flags & BECABITS1_FLOORSENSOR;
+        // Use exact wire units. A floating-point reciprocal truncated to an
+        // integer can turn a tenth-degree configuration into nine units per °C.
+        temperatureScale = (flags & BECABITS1_TEMP_01) ? 10 : (flags & BECABITS1_TEMP_10) ? 1 : 2;
+    }
+
+    double getTemperaturePrecision() {
+        return 1.0 / temperatureScale;
 	}
-	float getTemperatureFactor() {
-		return (float) 1 / this->temperaturePrecision->getDouble();
+	double getTemperatureFactor() {
+        return temperatureScale;
 	}
+
+    double panelToUser(int32_t raw) {
+        return WCalibration::toUser(raw, calibrationSteps, getTemperatureFactor());
+    }
+    int32_t userToPanel(double degrees) {
+        return WCalibration::toPanel(degrees, calibrationSteps, getTemperatureFactor());
+    }
+    double minimumTarget() {
+        return getThermostatModel() == MODEL_BAC_002_ALW ? 10.0 : 5.0;
+    }
+    // Remote limits in the panel's own units. A program stores one byte per target.
+    int32_t lowestPanelTarget() {
+        return static_cast<int32_t>(minimumTarget() * getTemperatureFactor());
+    }
+    int32_t highestPanelTarget() {
+        return static_cast<int32_t>(fmin(35 * getTemperatureFactor(), 255));
+    }
+
+    int32_t highestManualPanelTarget() {
+        return static_cast<int32_t>(35 * getTemperatureFactor());
+    }
+
+    // Returns 0, or an HTTP status when nothing was changed.
+    int changeCalibration(double degrees) {
+        int steps = 0, error = 0;
+        if (!WCalibration::parse(degrees, getTemperatureFactor(), steps)) error = 400;
+        else if (steps != calibrationSteps) {
+            // Needs the panel's current program, and no write still in flight.
+            // A web request can arrive while a panel frame logs over MQTT.
+            // Setpoint writes are suppressed until that frame is finished.
+            if (!controllerReady() || !receivedSchedules() || writes.pending() || receivingDataFromMcu ||
+                !network->getSettings()->beginUpdate()) error = 503;
+            else {
+                storedCalibration->setUnsignedLong(WCalibration::encode(steps, getTemperatureFactor()));
+                if (!network->getSettings()->endUpdate()) error = 500;
+            }
+            if (!error) applyCalibration(steps);
+        }
+        // MQTT updates the property before its callback. Report the value in use.
+        temperatureOffset->setSuppressOnChange();
+        temperatureOffset->setDouble(panelToUser(0));
+        if (error) {
+            temperatureOffset->setChanged();
+            notifyState();
+        }
+        return error;
+    }
+
+    // Keep the user's targets and move the values the panel works with.
+    // Displayed values are always panel + offset, so a lost write shows up
+    // in the next report instead of being hidden.
+    void applyCalibration(int steps) {
+        const int shift = calibrationSteps - steps;
+        const bool manual = schedulesMode->equalsString(SCHEDULES_MODE_OFF) && !ecoMode->getBoolean();
+        calibrationSteps = steps;
+        bool changed = false;
+        for (unsigned i = 2; i < sizeof(schedules); i += 3) {
+            // Stay within the remote limits, but never pull in a wider value set on the panel.
+            const int32_t old = schedules[i], low = lowestPanelTarget(), high = highestPanelTarget();
+            const byte next = static_cast<byte>(WCalibration::clamp(old + shift, old < low ? old : low, old > high ? old : high));
+            changed |= next != schedules[i];
+            schedules[i] = next;
+        }
+        // In AUTO or ECO a setpoint command could end that mode. Leave the
+        // stored manual target on the panel and only correct how it reads.
+        if (!manual) targetTemperatureManualMode -= shift / getTemperatureFactor();
+        updateReportedTemperature(false);
+        // Logging a write can take in a panel report with the old values.
+        // Encode the program before that, and keep the requested setpoint.
+        const double target = targetTemperatureManualMode;
+        if (changed) schedulesToMcu();
+        if (manual) {
+            targetTemperatureManualMode = target;
+            targetTemperatureManualModeToMcu();
+        }
+        updateTargetTemperature();
+        notifyState();
+    }
 
 private:
     WClock *wClock;
@@ -1409,50 +1945,61 @@ private:
 	unsigned long lastTimeSent;
     unsigned char receivedCommand[1024];
     boolean receivingDataFromMcu;
+    bool recoveredHeader = false;
     double targetTemperatureManualMode;
     WProperty* deviceOn;
     WProperty* state;
     WProperty* targetTemperature;
     WProperty* actualTemperature;
-    WProperty* actualFloorTemperature;
+    WProperty* temperatureOffset = nullptr;
+    WProperty* storedCalibration = nullptr;
+    int calibrationSteps = 0;
+    WProperty* actualFloorTemperature = nullptr;
 	WProperty* mode;
+	WProperty* preset;
 	WProperty* action;
 	WProperty* schedulesMode;
 	WProperty* holdState;
     WProperty* systemMode;
-    WProperty* fanMode;
+    WProperty* fanMode = nullptr;
     WProperty* ecoMode;
     WProperty* locked;
 	WProperty *becaBits1;
-	WProperty *becaBits2;
-    byte schedules[54];
-    boolean receivedStates[STATE_COMPLETE];
+    byte schedules[54]{};
+    bool receivedStates[STATE_COMPLETE + 2]{}; // Common reports, then BAC system mode and fan speed.
     byte schedulesDataPoint;
+    byte activeThermostatModel;
     WProperty* thermostatModel;
-    WProperty *supportingHeatingRelay;
-	WProperty *supportingCoolingRelay;
+    bool supportingHeatingRelay = false;
+    bool supportingCoolingRelay = false;
 	WProperty *deadzoneTemp;
-	WProperty *temperaturePrecision;
+    byte temperatureScale;
+    bool floorConfigured;
 	WProperty *switchBackToAuto;
-	WProperty *floorSensor;
-    WProperty* ntpServer;
     WProperty* schedulesDayOffset;
 	WProperty *mcuId;
     THandlerFunction onConfigurationRequest;
 	THandlerFunction onPowerButtonOn;
-    unsigned long lastNotify, lastScheduleNotify, lastLongLoop;
+    unsigned long lastScheduleNotify, lastLongLoop;
+    uint32_t lastScheduleTime = 0;
     bool schedulesChanged;
 	int currentSchedulePeriod;
 	bool timeIsRequested, timeIsRequestedLocaltime, timeIsRequestedSendZeroSecs;
 
-	bool mcuInitialized;
-	int mcuInitializeState;
+    bool mcuInitialized;
+    int mcuInitializeState;
+    unsigned long lastSerialByte = 0;
+    unsigned long lastMcuReceived = 0;
+    WMcuWrites writes;
+    WPanelReports panel;
+    unsigned long lastMcuAttempt = 0;
+    unsigned mcuRetryCount = 0;
+    int lastMcuAvailability = -1;
 
 
-	float oldActualTemperature, oldTargetTemperature;
 
     int getIndex(unsigned char c) {
-    	const char HEX_DIGITS[] = { '0', '1', '2', '3', '4', '5', '6', '7', '8',
+	const unsigned char HEX_DIGITS[] = { '0', '1', '2', '3', '4', '5', '6', '7', '8',
     			'9', 'a', 'b', 'c', 'd', 'e', 'f' };
     	int result = -1;
     	for (int i = 0; i < 16; i++) {
@@ -1464,327 +2011,335 @@ private:
     	return result;
     }
 
-    byte getDayOfWeek() {
-    	unsigned long epochTime = wClock->getEpochTimeLocal();
-    	epochTime = epochTime + (getSchedulesDayOffset() * 86400);
-    	byte dayOfWeek = wClock->getWeekDay(epochTime);
-    	//make sunday a seven
-    	dayOfWeek = (dayOfWeek ==0 ? 7 : dayOfWeek);
-    	return dayOfWeek;
-    }
-
-    bool isWeekend() {
-    	byte dayOfWeek = getDayOfWeek();
-    	return ((dayOfWeek == 6) || (dayOfWeek == 7));
-    }
-
 	void logIncomingCommand(const char * message, int logLevel=LOG_LEVEL_TRACE){
+		if (!network->log()->isEnabled(logLevel)) return;
 		network->log()->printLevel(logLevel, F("MCU: %s;%s"), message,
 		this->getIncomingCommandAsString().c_str());
 	}
 
-    void processSerialCommand(unsigned long now) {
-    	if (commandLength > -1) {
-			bool knownCommand = false;
-    		//unknown
-    		//55 aa 00 00 00 00
-    		this->receivingDataFromMcu = true;
-			// header 
-			if (receivedCommand[0] == 0x55 && receivedCommand[1] == 0xaa) {
-				//version
-				if (receivedCommand[2] == 0x00 || receivedCommand[2] == 0x01 || receivedCommand[2] == 0x03 ){
-					if (receivedCommand[3] == 0x00) {
-						switch (receivedCommand[6]) {
-						case 0x00:
-						case 0x01:
-							knownCommand = true;
-							//ignore, heartbeat MCU
-							//55 aa 01 00 00 01 01
-							//55 aa 01 00 00 01 00
-							if (receivedCommand[6] == 0x00){
-								network->log()->notice(F("MCU sent first heart beat") );
-							}
-							break;
-						//default:
-							//notifyUnknownCommand();
-						}
-					} else if (receivedCommand[3] == 0x02) {
-						//ignore, MCU response to working mode
-						//55 aa 01 02 00 00
-						network->log()->trace(F("MCU working mode %d %d"), receivedCommand[4] , receivedCommand[5] );
-						if (mcuInitializeState==4) mcuInitializeState++;
-						knownCommand = true;
-					} else if (receivedCommand[3] == 0x03) {
-						//ignore, MCU response to wifi state
-						//55 aa 01 03 00 00
-						network->log()->trace(F("MCU wifi state response"));
-						knownCommand = true;
-					} else if (receivedCommand[3] == 0x04) {
-						//Setup initialization request
-						// long press DOWN-button during state off
-						// long press DOWN+POWER-buttons during state on
-						// in second mode no WifiModeCommands (reportNetworkToMcu) are accepted
-						//received: 55 aa 01 04 00 00
-						
-						knownCommand = true;
-						network->log()->trace(F("MCU sent wifi reset"));
-						if (onConfigurationRequest) {
-							//send answer: 55 aa 00 04 00 01 00
-							unsigned char configCommand[] = { 0x55, 0xAA, 0x00, 0x04, 0x00,
-									0x00 };
-							commandCharsToSerial(6, configCommand);
-							onConfigurationRequest();
-						}
-					} else if (receivedCommand[3] == 0x05) {
-						// select AP mode
-						//received: 55 aa 01 05 00 01 XX   ( 00 = smartconfig, 01 = AP mode)
-						// not currently sent my MCU
-						knownCommand = true;
-						network->log()->trace(F("MCU requests wifi mode %d"), receivedCommand[6] );
-						if (onConfigurationRequest) {
-							//send answer: 55 aa 00 04 00 01 00
-							unsigned char configCommand[] = { 0x55, 0xAA, 0x00, 0x05, 0x00,
-									0x00, 0x04 };
-							commandCharsToSerial(6, configCommand);
-							onConfigurationRequest();
-						}
-					} else if (receivedCommand[3] == 0x07) {
-						bool changed = false;
-						bool newChanged = false;
-						bool schedulesChanged = false;
-						bool newB;
-						float newValue;
-						byte newByte;
-						byte commandLength = receivedCommand[5];
-						if (mcuInitializeState==6) mcuInitializeState++;
-						//Status report from MCU
-						switch (receivedCommand[6]) {
-						case 0x01:
-							if (commandLength == 0x05) {
-								//device On/Off
-								//55 aa 00 06 00 05 01 01 00 01 00|01
-								newB = (receivedCommand[10] == 0x01);
-								changed = ((changed) || (newChanged=(newB != deviceOn->getBoolean())));
-								deviceOn->setBoolean(newB);
-								receivedStates[0] = true;
-								logIncomingCommand("deviceOn_x01", (newChanged ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
-								knownCommand = true;
-								if (newChanged && newB && onPowerButtonOn) onPowerButtonOn();
-							}
-							break;
-						case 0x02:
-							if (commandLength == 0x08) {
-								//target Temperature for manual mode
-								//e.g. 24.5C: 55 aa 01 07 00 08 02 02 00 04 00 00 00 31
-								//                                    LENGT xx xx xx xx (longer values? (for 0.1?)) 
-								newValue = (float) receivedCommand[13] / getTemperatureFactor();
-								changed = ((changed) || (newChanged=!WProperty::isEqual(targetTemperatureManualMode, newValue, 0.01)));
-								targetTemperatureManualMode = newValue;
-								if (changed) updateTargetTemperature();
-								receivedStates[1] = true;
-								logIncomingCommand(((String)"targetTemperature_x02:"+(String)targetTemperatureManualMode+"/"+(String)newValue).c_str(), (newChanged ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
-								knownCommand = true;
-							}
-							break;
-
-						case 0x03:
-							if (commandLength == 0x08) {
-								//actual Temperature
-								//e.g. 23C: 55 aa 01 07 00 08 03 02 00 04 00 00 00 2e
-								newValue = (float) (int8_t)receivedCommand[13] / getTemperatureFactor();
-								changed = ((changed) || (newChanged=!actualTemperature->equalsDouble(newValue)));
-								actualTemperature->setDouble(newValue);
-								logIncomingCommand("actualTemperature_x03", (newChanged ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
-								knownCommand = true;
-							}
-							break;
-						case 0x04:
-							if (commandLength == 0x05) {
-								//manualMode?
-								newB = (receivedCommand[10] == 0x01);
-								changed = (changed || (newChanged=((!newB && schedulesMode->equalsString(SCHEDULES_MODE_OFF)) || (newB && schedulesMode->equalsString(SCHEDULES_MODE_AUTO)))));
-								schedulesMode->setString(newB ? SCHEDULES_MODE_OFF : SCHEDULES_MODE_AUTO);
-								if (newChanged){
-									network->log()->trace("Manual Mode newChanged to %s", (newB ? "on" : "off"));
-									holdFromScheduler();
-									updateCurrentSchedulePeriod();
-									updateTargetTemperature();
-									updateModeAndAction();
-								}
-								receivedStates[2] = true;
-								logIncomingCommand("manualMode_x04", (newChanged ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
-								knownCommand = true;
-							}
-							break;
-						case 0x05:
-							if (commandLength == 0x05) {
-								//ecoMode
-								newB = (receivedCommand[10] == 0x01);
-								changed = ((changed) || (newChanged=(newB != ecoMode->getBoolean())));
-								ecoMode->setBoolean(newB);
-								receivedStates[3] = true;
-								logIncomingCommand("ecoMode_x05", (newChanged ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
-								knownCommand = true;
-							}
-							break;
-						case 0x06:
-							if (commandLength == 0x05) {
-								//locked
-								newB = (receivedCommand[10] == 0x01);
-								changed = ((changed) || (newChanged=(newB != locked->getBoolean())));
-								locked->setBoolean(newB);
-								receivedStates[4] = true;
-								logIncomingCommand("locked_x06", (newChanged ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
-								knownCommand = true;
-							}
-							break;
-						case 0x65: //MODEL_BHT_002_GBLW
-						case 0x68: //MODEL_BAC_002_ALW
-							if (commandLength == 0x3A) {
-								//schedules 0x65 at heater model, 0x68 at fan model, example
-								//55 AA 00 06 00 3A 65 00 00 36
-								//00 07 28 00 08 1E 1E 0B 1E 1E 0D 1E 00 11 2C 00 16 1E
-								//00 06 28 00 08 28 1E 0B 28 1E 0D 28 00 11 28 00 16 1E
-								//00 06 28 00 08 28 1E 0B 28 1E 0D 28 00 11 28 00 16 1E
-								this->schedulesDataPoint = receivedCommand[6];
-								//this->thermostatModel->setByte(this->schedulesDataPoint == 0x65 ? MODEL_BHT_002_GBLW : MODEL_BAC_002_ALW);
-								for (int i = 0; i < 54; i++) {
-									newByte = receivedCommand[i + 10];
-									schedulesChanged = (newChanged=((schedulesChanged) || (newByte != schedules[i])));
-									schedules[i] = newByte;
-								}
-								logIncomingCommand(this->thermostatModel == MODEL_BHT_002_GBLW ? "schedules_x65" : "schedules_x68", (newChanged ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
-								if (schedulesChanged){
-									updateCurrentSchedulePeriod();
-									updateTargetTemperature();
-									updateModeAndAction();
-								}
-								knownCommand = true;
-							} else if (receivedCommand[5] == 0x05) {
-								//Unknown permanently sent from MCU
-								//55 aa 01 07 00 05 68 01 00 01 01
-								knownCommand = true;
-							}
-							break;
-						case 0x66:
-							if (commandLength == 0x08) {
-								//MODEL_BHT_002_GBLW - actualFloorTemperature
-								//55 aa 01 07 00 08 66 02 00 04 00 00 00 00
-								newValue = (float) (int8_t)(receivedCommand[13]) / getTemperatureFactor();
-								if (actualFloorTemperature != nullptr) {
-									changed = ((changed) || (newChanged=!actualFloorTemperature->equalsDouble(newValue)));
-									actualFloorTemperature->setDouble(newValue);
-								}
-								logIncomingCommand("actualFloorTemperature_x66", (newChanged ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
-								knownCommand = true;
-							} else if (commandLength == 0x05) {
-								//MODEL_BAC_002_ALW - systemMode
-								//cooling:     55 AA 00 06 00 05 66 04 00 01 00
-								//heating:     55 AA 00 06 00 05 66 04 00 01 01
-								//ventilation: 55 AA 00 06 00 05 66 04 00 01 02
-								//this->thermostatModel->setByte(MODEL_BAC_002_ALW);
-								changed = ((changed) || (newChanged=(receivedCommand[10] != this->getSystemModeAsByte())));
-								if (systemMode != nullptr) {
-									switch (receivedCommand[10]) {
-									case 0x00 :
-										systemMode->setString(SYSTEM_MODE_COOL);
-										break;
-									case 0x01 :
-										systemMode->setString(SYSTEM_MODE_HEAT);
-										break;
-									case 0x02 :
-										systemMode->setString(SYSTEM_MODE_FAN);
-										break;
-									}
-								}
-								logIncomingCommand("systemMode_x66", (newChanged ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
-								knownCommand = true;
-							}
-							break;
-						case 0x67:
-							if (commandLength == 0x05) {
-								//fanSpeed
-								//auto   - 55 aa 01 07 00 05 67 04 00 01 00
-								//low    - 55 aa 01 07 00 05 67 04 00 01 03
-								//medium - 55 aa 01 07 00 05 67 04 00 01 02
-								//high   - 55 aa 01 07 00 05 67 04 00 01 01
-								changed = ((changed) || (newChanged=(receivedCommand[10] != this->getFanModeAsByte())));
-								if (fanMode != nullptr) {
-									switch (receivedCommand[10]) {
-									case 0x00 :
-										fanMode->setString(FAN_MODE_AUTO);
-										break;
-									case 0x03 :
-										fanMode->setString(FAN_MODE_LOW);
-										break;
-									case 0x02 :
-										fanMode->setString(FAN_MODE_MEDIUM);
-										break;
-									case 0x01 :
-										fanMode->setString(FAN_MODE_HIGH);
-										break;
-									}
-								}
-								logIncomingCommand("fanSpeed_x67", (newChanged ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
-								knownCommand = true;
-							}
-							break;
-						}
-						if (knownCommand) {							
-							if (changed) {
-								network->log()->notice(F("ReceivedSerial/Changed"));
-								notifyState();
-							} else if (schedulesChanged) {
-								network->log()->notice(F("ReceivedSerial/schedulesChanged"));
-								notifySchedules();
-							}
-						}
-					} else if (receivedCommand[3] == 0x01) {
-						// Product ID Answer
-						// 55 aa 01 01 00 15
-						// HE AD VR CM LENGT 
-						network->log()->notice(F("Product ID Answer from MCU (commandLength: %d)"), commandLength);
-						logIncomingCommand("productId" , LOG_LEVEL_NOTICE);
-						knownCommand=true;
-						if (commandLength>=5){
-							unsigned int len=0;
-							len = ((byte)receivedCommand[4] <<8) + (byte)receivedCommand[5];
-							char buf[len+1];
-							for (unsigned int i=0;i<len;i++){
-								buf[i]=receivedCommand[6+i];
-							}
-							buf[len]=0;
-							this->mcuId->setString(buf);
-							if (mcuInitializeState==2) mcuInitializeState++;
-							network->log()->notice(F("Product ID: '%s'"), buf);
-
-						}
-					} else if (receivedCommand[3] == 0x0C) {
-						//Request for time sync from MCU : 55 aa 01 0c 00 00
-						network->log()->notice(F("Request for GMT time sync from MCU"));
-						this->sendActualTimeToBeca(false);
-						lastTimeRequested=now;
-						knownCommand=true;
-					} else if (receivedCommand[3] == 0x1C) {
-						//Request for time sync from MCU : 55 aa 01 1c 00 00
-						network->log()->notice(F("Request for local time sync from MCU"));
-						this->sendActualTimeToBeca(true);
-						lastTimeRequested=now;
-						knownCommand=true;
-					}
-
-				} //55 aa 00|01
-			} // 55 aa
-			this->receivingDataFromMcu = false;
-			if (!knownCommand){
-				logIncomingCommand("unknown", LOG_LEVEL_WARNING);
-			}
-    	} // command length
-
-		
+    static int32_t decodeMcuValue(const unsigned char* bytes) {
+        const uint32_t value = (static_cast<uint32_t>(bytes[0]) << 24U) |
+            (static_cast<uint32_t>(bytes[1]) << 16U) | (static_cast<uint32_t>(bytes[2]) << 8U) | bytes[3];
+        return value <= INT32_MAX ? static_cast<int32_t>(value) : -1 - static_cast<int32_t>(~value);
     }
 
+    bool updateReportedTemperature(bool external) {
+        WProperty* reading = external ? actualFloorTemperature : actualTemperature;
+        if (!reading) return false;
+        const int32_t raw = external ? panel.floor : panel.temperature;
+        if (panel.valid(raw, external)) {
+            // The floor probe is a separate sensor and stays uncorrected.
+            const double degrees = external ? raw / getTemperatureFactor() : panelToUser(raw);
+            if (reading->equalsDouble(degrees)) return false;
+            reading->setDouble(degrees);
+        } else {
+            if (reading->isNull()) return false;
+            reading->setNull();
+            reading->setChanged();
+            if (!external) updateRelaySimulation();
+        }
+        return true;
+    }
+
+    bool applyDataPoint(byte id, byte type, const byte* value, unsigned length,
+                        bool& changed) {
+        enum : byte { Raw = 0, Boolean = 1, Value = 2, Enum = 4 };
+        bool newB;
+        double newValue;
+        auto logPoint = [&](const char* label, int level) {
+            if (length + 4 == static_cast<unsigned>(commandLength)) logIncomingCommand(label, level);
+        };
+        switch (id) {
+        case 0x01:
+            if (type == Boolean && length == 1 && value[0] <= 1) {
+                //device On/Off
+                //55 aa 00 06 00 05 01 01 00 01 00|01
+                newB = (value[0] == 0x01);
+                changed = newB != deviceOn->getBoolean();
+                deviceOn->setBoolean(newB);
+                receivedStates[0] = true;
+                logPoint("deviceOn_x01", (changed ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
+                if (changed && newB && onPowerButtonOn) onPowerButtonOn();
+                return true;
+            }
+            break;
+        case 0x02:
+            if (type == Value && length == 4) {
+                //target Temperature for manual mode
+                //e.g. 24.5C: 55 aa 01 07 00 08 02 02 00 04 00 00 00 31
+                newValue = decodeMcuValue(value) / getTemperatureFactor();
+                // The BHT panel's installer menu can raise its maximum to 45 °C.
+                const bool heating = getThermostatModel() == MODEL_BHT_002_GBLW;
+                if (newValue < 5.0 || newValue > (heating ? 45.0 : 35.0)) break;
+                newValue = panelToUser(decodeMcuValue(value));
+                changed = !WProperty::isEqual(targetTemperatureManualMode, newValue, 0.01);
+                targetTemperatureManualMode = newValue;
+                if (changed) updateTargetTemperature();
+                receivedStates[1] = true;
+                logPoint("targetTemperature_x02", (changed ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
+                return true;
+            }
+            break;
+
+        case 0x04:
+            if (type == Enum && length == 1 && value[0] <= 1) {
+                //manualMode?
+                newB = (value[0] == 0x01);
+                changed = !schedulesMode->equalsString(newB ? SCHEDULES_MODE_OFF : SCHEDULES_MODE_AUTO);
+                schedulesMode->setString(newB ? SCHEDULES_MODE_OFF : SCHEDULES_MODE_AUTO);
+                if (changed){
+                    holdFromScheduler();
+                    updateCurrentSchedulePeriod();
+                    updateTargetTemperature();
+                    updateModeAndAction();
+                }
+                receivedStates[2] = true;
+                logPoint("manualMode_x04", (changed ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
+                return true;
+            }
+            break;
+        case 0x05:
+            if (type == Boolean && length == 1 && value[0] <= 1) {
+                //ecoMode
+                newB = (value[0] == 0x01);
+                changed = newB != ecoMode->getBoolean();
+                ecoMode->setBoolean(newB);
+                receivedStates[3] = true;
+                logPoint("ecoMode_x05", (changed ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
+                return true;
+            }
+            break;
+        case 0x06:
+            if (type == Boolean && length == 1 && value[0] <= 1) {
+                //locked
+                newB = (value[0] == 0x01);
+                changed = newB != locked->getBoolean();
+                locked->setBoolean(newB);
+                receivedStates[4] = true;
+                logPoint("locked_x06", (changed ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
+                return true;
+            }
+            break;
+        case 0x65: //MODEL_BHT_002_GBLW
+        case 0x68: //MODEL_BAC_002_ALW
+            if (type == Raw && length == sizeof(schedules)) {
+                // Known BHTs use 0x68 for a boolean. For unrecognised variants
+                // learn the first valid program ID and keep it for this session.
+                if ((panel.knownBht && id != 0x65) ||
+                    (schedulesDataPoint && schedulesDataPoint != id)) break;
+                //schedules 0x65 at heater model, 0x68 at fan model, example
+                //55 AA 00 06 00 3A 65 00 00 36
+                //00 07 28 00 08 1E 1E 0B 1E 1E 0D 1E 00 11 2C 00 16 1E
+                //00 06 28 00 08 28 1E 0B 28 1E 0D 28 00 11 28 00 16 1E
+                //00 06 28 00 08 28 1E 0B 28 1E 0D 28 00 11 28 00 16 1E
+                const double factor = getTemperatureFactor();
+                const double minimum = 5.0 * factor;
+                const double maximum = (getThermostatModel() == MODEL_BHT_002_GBLW ? 45.0 : 35.0) * factor;
+                if (!validSchedulesOrder(value)) break;
+                bool valid = true;
+                for (unsigned i = 0; i < 54; i += 3) {
+                    const byte temperature = value[i + 2];
+                    if (temperature < minimum || temperature > maximum) {
+                        valid = false;
+                        break;
+                    }
+                }
+                if (!valid) break;
+                if (writes.observe(id, type)) changed = true;
+                    // A restart invalidates the slot even when the MCU returns
+                    // exactly the same bytes. Recalculate before publishing.
+                    const bool scheduleChanged = !schedulesDataPoint || changed ||
+                        memcmp(schedules, value, sizeof(schedules)) != 0;
+                    schedulesDataPoint = id;
+                logPoint(getThermostatModel() == MODEL_BHT_002_GBLW ? "schedules_x65" : "schedules_x68", (scheduleChanged ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
+                if (scheduleChanged){
+                    memcpy(schedules, value, sizeof(schedules));
+                    notifySchedules();
+                    updateCurrentSchedulePeriod();
+                    updateTargetTemperature();
+                    updateModeAndAction();
+                }
+                return true;
+            } else if (id == 0x68 && type == Boolean && length == 1 && value[0] <= 1) {
+                panel.floorFlag = static_cast<int8_t>(value[0]);
+                // Distinct from the raw BAC schedule. Keep the advisory flag visible in the log.
+                logPoint("boolean_x68", LOG_LEVEL_VERBOSE);
+                return true;
+            }
+            break;
+        case 0x03:
+        case 0x66:
+            if (type == Value && length == 4) {
+                const bool external = id == 0x66;
+                const int32_t raw = decodeMcuValue(value);
+                (external ? panel.floor : panel.temperature) = raw;
+                if (!external) receivedStates[5] = true;
+                changed = updateReportedTemperature(external);
+                logPoint(external ? "actualFloorTemperature_x66" : "actualTemperature_x03",
+                         changed ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE);
+                return true;
+            } else if (id == 0x66 && type == Enum && length == 1) {
+                //MODEL_BAC_002_ALW - systemMode
+                //cooling:     55 AA 00 06 00 05 66 04 00 01 00
+                //heating:     55 AA 00 06 00 05 66 04 00 01 01
+                //ventilation: 55 AA 00 06 00 05 66 04 00 01 02
+                if (!systemMode || value[0] > 2) break;
+                receivedStates[STATE_COMPLETE] = true;
+                changed = value[0] != getSystemModeAsByte();
+                systemMode->setString(value[0] == 0 ? SYSTEM_MODE_COOL :
+                                      value[0] == 1 ? SYSTEM_MODE_HEAT : SYSTEM_MODE_FAN);
+                logPoint("systemMode_x66", (changed ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
+                return true;
+            }
+            break;
+        case 0x67:
+            if (type == Enum && length == 1) {
+                //fanSpeed
+                //auto   - 55 aa 01 07 00 05 67 04 00 01 00
+                //low    - 55 aa 01 07 00 05 67 04 00 01 03
+                //medium - 55 aa 01 07 00 05 67 04 00 01 02
+                //high   - 55 aa 01 07 00 05 67 04 00 01 01
+                if (fanMode != nullptr) {
+                    if (value[0] > 3) break;
+                    receivedStates[STATE_COMPLETE + 1] = true;
+                    changed = value[0] != getFanModeAsByte();
+                    switch (value[0]) {
+                    case 0x00 :
+                        fanMode->setString(FAN_MODE_AUTO);
+                        break;
+                    case 0x03 :
+                        fanMode->setString(FAN_MODE_LOW);
+                        break;
+                    case 0x02 :
+                        fanMode->setString(FAN_MODE_MEDIUM);
+                        break;
+                    case 0x01 :
+                        fanMode->setString(FAN_MODE_HIGH);
+                        break;
+                    default:
+                        // Unsupported MCU fan modes retain the last accepted value.
+                        break;
+                    }
+                }
+                if (!fanMode) panel.sensor = value[0];
+                logPoint(fanMode ? "fanSpeed_x67" : "enum_x67", (changed ? LOG_LEVEL_TRACE : LOG_LEVEL_VERBOSE));
+                return true;
+            }
+            break;
+        default:
+            // Unsupported data points retain the unknown-command path.
+            break;
+        }
+        return false;
+    }
+
+    bool applyDataPoints(unsigned long now) {
+        const byte* const first = receivedCommand + 6;
+        const byte* const end = first + commandLength;
+        if (first == end) return false;
+
+        // Validate every span first. Unknown but well-formed DPs must not
+        // discard neighbours we recognise, even on a different panel version.
+        for (const byte* dp = first; dp < end;) {
+            if (end - dp < 4) return false;
+            const unsigned length = dp[2] * 256U + dp[3];
+            if (length > static_cast<unsigned>(end - dp - 4)) return false;
+            dp += 4 + length;
+        }
+
+        bool known = true, stateChanged = false;
+        for (const byte* dp = first; dp < end;) {
+            const unsigned length = dp[2] * 256U + dp[3];
+            bool changed = false;
+            if (applyDataPoint(dp[0], dp[1], dp + 4, length, changed)) {
+                lastMcuReceived = now;
+                // Raw programs are confirmed in applyDataPoint before the
+                // active slot is recomputed. Other DPs confirm here.
+                if (dp[1] && writes.observe(dp[0], dp[1])) changed = true;
+                stateChanged |= changed;
+            } else known = false;
+            dp += 4 + length;
+        }
+        if (mcuInitializeState == 6 && receivedRequiredReports()) mcuInitializeState = 7;
+        if (stateChanged) notifyState();
+        if (known && first[2] * 256 + first[3] + 4 != commandLength)
+            logIncomingCommand("combined status", LOG_LEVEL_TRACE);
+        return known;
+    }
+
+    bool dispatchMcuFrame(unsigned long now) {
+        const byte version = receivedCommand[2];
+        if (receivedCommand[0] != 0x55 || receivedCommand[1] != 0xaa ||
+                (version != 0 && version != 1 && version != 3)) return false;
+        const byte command = receivedCommand[3];
+        const byte* data = receivedCommand + 6;
+        switch (command) {
+        case 0x00:
+            // An echo of our TX has a valid checksum too. Only an accepted
+            // heartbeat or a status report proves controller liveness.
+            if (commandLength != 1 || data[0] > 1) return false;
+            lastMcuReceived = now;
+            if (data[0] == 0) startMcuInitialize();
+            return true;
+        case 0x01: {
+            if (commandLength < 5) return false;
+            char product[33];
+            const unsigned len = commandLength > 32 ? 32U : static_cast<unsigned>(commandLength);
+            memcpy(product, data, len);
+            product[len] = 0;
+            panel.identify(product, getThermostatModel() == MODEL_BHT_002_GBLW);
+            mcuId->setString(product);
+            if (panel.knownBht) {
+                // Some panels push data before the product response.
+                if (receivedStates[5]) updateReportedTemperature(false);
+                if (actualFloorTemperature && !actualFloorTemperature->isNull()) updateReportedTemperature(true);
+                if (schedulesDataPoint == 0x68) {
+                    schedulesDataPoint = 0;
+                    updateCurrentSchedulePeriod();
+                }
+            }
+            if (mcuInitializeState == 2) mcuInitializeState = 3;
+            network->log()->notice(F("Product ID: '%s'"), product);
+            return true;
+        }
+        case 0x02:
+            return true; // Optional working-mode reply. Some panels never send one.
+        case 0x03:
+            return commandLength == 0;
+        case 0x04:
+        case 0x05:
+            if (command == 0x04 ? commandLength != 0 : (commandLength != 1 || data[0] > 1)) return false;
+            if (onConfigurationRequest) {
+                byte ack[] = {0x55, 0xAA, 0x00, command, 0x00, 0x00};
+                commandCharsToSerial(sizeof(ack), ack);
+                onConfigurationRequest();
+            }
+            return true;
+        case 0x07:
+            // Legacy EEPROM can contain an unknown profile. The same DP can
+            // mean floor temperature or system mode. Leave control with the
+            // panel and keep setup available until a valid profile boots.
+            if (getThermostatModel() >= COUNT_DEVICE_MODELS) return true;
+            return applyDataPoints(now);
+        case 0x0C:
+        case 0x1C:
+            if (commandLength) return false;
+            sendActualTimeToBeca(command == 0x1C);
+            lastTimeRequested = now;
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    void processSerialCommand(unsigned long now) {
+        if (commandLength < 0 || commandLength > static_cast<int>(sizeof(receivedCommand)) - 7) return;
+        receivingDataFromMcu = true;
+        if (!dispatchMcuFrame(now)) logIncomingCommand("unknown", LOG_LEVEL_WARNING);
+        receivingDataFromMcu = false;
+    }
     void deviceOnToMcu(WProperty* property) {
+        lastScheduleTime = 0;
     	if (!this->receivingDataFromMcu) {
        		//55 AA 00 06 00 05 01 01 00 01 01
        		byte dt = (this->deviceOn->getBoolean() ? 0x01 : 0x00);
@@ -1793,112 +2348,93 @@ private:
        		commandCharsToSerial(11, deviceOnCommand);
        		//notifyState();
      	}
+        updateRelaySimulation();
     }
-	/* gets called:
-	 * If MCU sends changed manualTemperature
-	 * If MCU sends mode Change
-	 * If Scheduler Period Changed
-	 */
+    // DP 0x02 is the stored manual setpoint. It says nothing about the
+    // installer's ECO target. AUTO needs a known program and local clock.
     void updateTargetTemperature() {
-		if (ecoMode->getBoolean()) {
-			targetTemperature->setSuppressOnChange();
-			if (getThermostatModel() == MODEL_BAC_002_ALW &&
-			 (this->systemMode->equalsString(SYSTEM_MODE_COOL) || this->systemMode->equalsString(SYSTEM_MODE_FAN))){
-				targetTemperature->setDouble(ECOMODETEMP_COOL);
-			} else {
-				targetTemperature->setDouble(ECOMODETEMP);
-			}
-			updateRelaySimulation();
-		} else if ((this->currentSchedulePeriod != -1) && (schedulesMode->equalsString(SCHEDULES_MODE_AUTO))) {
-			double temp = (double) schedules[this->currentSchedulePeriod + 2] / getTemperatureFactor();
-			String p = String(currentSchedulePeriod>=36 ? SCHEDULES_DAYS[2] : (currentSchedulePeriod>=18 ? SCHEDULES_DAYS[1] : SCHEDULES_DAYS[0]));
-			p.concat(SCHEDULES_PERIODS[(this->currentSchedulePeriod %18) /3]);
-			network->log()->notice((String(PSTR("We take temperature from period '%s', Schedule temperature is "))+String(temp)).c_str() , p.c_str());
-			targetTemperature->setSuppressOnChange();
-			targetTemperature->setDouble(temp);
-			updateRelaySimulation();
-		} else {
-			targetTemperature->setDouble(targetTemperatureManualMode);
-		}
-	}
+        const bool eco = ecoMode->getBoolean();
+        const bool scheduled = schedulesMode->equalsString(SCHEDULES_MODE_AUTO);
+        targetTemperature->setReadOnly(eco);
+        if (eco || (scheduled && currentSchedulePeriod < 0)) {
+            if (!targetTemperature->isNull()) {
+                targetTemperature->setNull();
+                targetTemperature->setChanged();
+                notifyState();
+            }
+        } else {
+            const double value = scheduled ? panelToUser(schedules[currentSchedulePeriod + 2])
+                                           : targetTemperatureManualMode;
+            targetTemperature->setSuppressOnChange();
+            targetTemperature->setDouble(value);
+        }
+        updateRelaySimulation();
+    }
+    WSchedule::Time scheduleTime() {
+        return {(wClock->getWeekDay() + getSchedulesDayOffset()) % 7U,
+                60U * wClock->getHours() + wClock->getMinutes()};
+    }
 
-	void updateCurrentSchedulePeriod() {
-		if ((receivedSchedules()) && (wClock->isValidTime())) {
-    		byte weekDay = wClock->getWeekDay();
-    		weekDay += getSchedulesDayOffset();
-    		weekDay = weekDay % 7;
-    		int startAddr = (weekDay == 0 ? 36 : (weekDay == 6 ? 18 : 0));
-    		int period = 0;
-    		if (wClock->isTimeEarlierThan(schedules[startAddr + period * 3 + 1], schedules[startAddr + period * 3 + 0])) {
-    			//Jump back to day before and last schedule of day
-    			weekDay = weekDay - 1;
-    			weekDay = weekDay % 7;
-    			startAddr = (weekDay == 0 ? 36 : (weekDay == 6 ? 18 : 0));
-    			period = 5;
-    		} else {
-    			//check the schedules in same day
-    			for (int i = 1; i < 6; i++) {
-    				if (i < 5) {
-    					if (wClock->isTimeBetween(schedules[startAddr + i * 3 + 1], schedules[startAddr + i * 3 + 0],
-    							                  schedules[startAddr + (i + 1) * 3 + 1], schedules[startAddr + (i + 1) * 3 + 0])) {
-    						period = i;
-    						break;
-    					}
-    				} else if (wClock->isTimeLaterThan(schedules[startAddr + 5 * 3 + 1], schedules[startAddr + 5 * 3 + 0])) {
-    					period = 5;
-    				}
-    			}
-    		}
+    WSchedule::Next nextResumePeriod() {
+        if (!receivedSchedules() || !wClock->isValidTime() || currentSchedulePeriod < 0) return {};
+        return WSchedule::followingPeriod(schedules, scheduleTime());
+    }
+    void updateCurrentSchedulePeriod(unsigned long elapsedMs = 0) {
+        if (receivedSchedules() && wClock->isValidTime()) {
+            const int newPeriod = WSchedule::schedulePeriodAt(schedules, scheduleTime());
+            const uint32_t previous = lastScheduleTime;
+            const bool manual = deviceOn->getBoolean() && !ecoMode->getBoolean() &&
+                                schedulesMode->equalsString(SCHEDULES_MODE_OFF);
+            lastScheduleTime = manual ? wClock->sampledLocalTime() : 0;
+            if (currentSchedulePeriod == newPeriod) return;
 
-
-			int newPeriod = startAddr + period * 3;
-			if (/*(getThermostatModel() != MODEL_ET_81_W) && */ (this->switchBackToAuto->getBoolean()) &&
-				(this->currentSchedulePeriod > -1) && (newPeriod != this->currentSchedulePeriod) &&
-				(this->schedulesMode->equalsString(SCHEDULES_MODE_OFF))) {
-				network->log()->notice(PSTR("Changed automatically back to Schedule from Manual"));
-				this->schedulesMode->setString(SCHEDULES_MODE_AUTO);
-			}
-			if (this->currentSchedulePeriod!=newPeriod){
-				this->currentSchedulePeriod = newPeriod;
-				network->log()->notice(PSTR("SchedulePeriod Changed"));
-				updateTargetTemperature();
+            // Only the periodic tick supplies elapsed time. Edits, MCU sync and
+            // clock jumps rebase the active slot without ending a manual hold.
+            const uint32_t advance = lastScheduleTime - previous;
+            const bool resume = currentSchedulePeriod >= 0 && previous && manual && elapsedMs &&
+                advance && advance <= elapsedMs / 1000UL + 1 && !receivingDataFromMcu &&
+                switchBackToAuto->getBoolean();
+            currentSchedulePeriod = newPeriod;
+            if (resume) {
+                schedulesMode->setString(SCHEDULES_MODE_AUTO);
+            } else {
+                updateTargetTemperature();
 			}
     	} else {
-			this->currentSchedulePeriod = -1;
+            lastScheduleTime = 0;
+            if (currentSchedulePeriod >= 0) {
+                currentSchedulePeriod = -1;
+                updateTargetTemperature();
+            }
     	}
     }
 
     void onChangeTargetTemperature(WProperty* property) {
-		network->log()->trace(PSTR("Got new targetTemperature"));
-		bool force=false;
-		if (schedulesMode->equalsString(SCHEDULES_MODE_AUTO)){
-			network->log()->trace(PSTR("Got new targetTemperature: Switching from Schdule to Manual"));
-			schedulesMode->setSuppressOnChange();
-			schedulesMode->setString(SCHEDULES_MODE_OFF);
-			force=true;
-		}
-		if (schedulesMode->equalsString(SCHEDULES_MODE_OFF)){
-			// only set targetTemperatureManualMode and targetTemperatureManualModeToMcu() if current mode is Manual
-			if (force || !WProperty::isEqual(targetTemperatureManualMode, this->targetTemperature->getDouble(), 0.01)) {
-				targetTemperatureManualMode = this->targetTemperature->getDouble();
-				network->log()->trace((String(PSTR("onChangeTargetTemperature, temp: "))+String(targetTemperatureManualMode)).c_str());
-				targetTemperatureManualModeToMcu();
-				schedulesMode->setString(SCHEDULES_MODE_OFF);
-			} else {
-				network->log()->trace((String(PSTR("setTargetTemperatureNoChange, temp: "))+String(this->targetTemperature->getDouble())).c_str());
-			}
-		}
-		updateRelaySimulation();
+        if (ecoMode->getBoolean()) { updateTargetTemperature(); return; }
+        const bool automatic = schedulesMode->equalsString(SCHEDULES_MODE_AUTO);
+        const double requested = property->getDouble();
+        if (automatic || (schedulesMode->equalsString(SCHEDULES_MODE_OFF) &&
+                !WProperty::isEqual(targetTemperatureManualMode, requested, 0.01))) {
+            // The mode callback refreshes the target. Preserve the request first.
+            targetTemperatureManualMode = requested;
+            if (automatic) schedulesMode->setString(SCHEDULES_MODE_OFF);
+            targetTemperatureManualModeToMcu();
+        }
+        updateRelaySimulation();
     }
-
     void targetTemperatureManualModeToMcu() {
     	if (!this->receivingDataFromMcu) {
-    		network->log()->notice((String(F("Set target Temperature (manual mode) to "))+String(targetTemperatureManualMode)).c_str());
+			// A target outside the panel's range is limited here. Its echo then corrects the display.
+			// Encode it before logging, which can take in a report with the previous setpoint.
+			const uint32_t value = static_cast<uint32_t>(WCalibration::clamp(userToPanel(targetTemperatureManualMode),
+                lowestPanelTarget(), highestManualPanelTarget()));
+            if (network->log()->isEnabled(LOG_LEVEL_NOTICE))
+                network->log()->notice(F("Set target Temperature (manual mode) to %s"), String(targetTemperatureManualMode).c_str());
     	    //55 AA 00 06 00 08 02 02 00 04 00 00 00 2C
-			byte dt = (byte) (targetTemperatureManualMode * getTemperatureFactor());
     	    unsigned char setTemperatureCommand[] = { 0x55, 0xAA, 0x00, 0x06, 0x00, 0x08,
     	    		0x02, 0x02, 0x00, 0x04,
-					0x00, 0x00, 0x00, dt};
+                    static_cast<byte>(value >> 24U), static_cast<byte>(value >> 16U),
+                    static_cast<byte>(value >> 8U), static_cast<byte>(value)};
     	    commandCharsToSerial(14, setTemperatureCommand);
     	}
     }
@@ -1908,74 +2444,43 @@ private:
 	}
 
 	void updateRelaySimulation() {
-		if (!actualTemperature || !targetTemperature || !deadzoneTemp) return;
-		float actual=actualTemperature->getDouble();
-		float target=targetTemperature->getDouble();
-		int dz=deadzoneTemp->getByte();
-		bool isHeating=false;
-		bool isCooling=false;
-		if (this->deviceOn->getBoolean()){
-			if (getThermostatModel() == MODEL_BHT_002_GBLW){
-				isHeating=true;
-			} else if (getThermostatModel() == MODEL_BAC_002_ALW){
-				if (!systemMode) return;
-				if (this->systemMode->equalsString(SYSTEM_MODE_HEAT)){
-					isHeating=true;
-				} else if (this->systemMode->equalsString(SYSTEM_MODE_COOL) || this->systemMode->equalsString(SYSTEM_MODE_FAN)){
-					isCooling=true;
-				}
-			}
-		}
-		if (!isSupportingHeatingRelay() && isHeating){
-			/*
-			network->log()->notice(F("RelaySimulation: Check Heating %s -> %s / %s -> %s (%s)"),
-			((String)oldActualTemperature).c_str(), ((String)actual).c_str(), 
-			((String)oldTargetTemperature).c_str(), ((String)target).c_str(), ((String)(target-dz)).c_str());
-			*/
-			if (actual>=target){
-				network->log()->notice(F("RelaySimulation: State OFF"));
-				this->state->setString(STATE_OFF);
-				updateModeAndAction();
-			} else if ((actual != oldActualTemperature || target!=oldTargetTemperature) && actual <= (target - dz)){
-				this->state->setString(STATE_HEATING);
-				network->log()->notice(F("RelaySimulation: State HEATING"));
-				updateModeAndAction();
-			} else {
-				network->log()->notice(F("RelaySimulation: NOOP"));
-			}
-		}
-		if (!isSupportingCoolingRelay() && isCooling){
-			if (actual<=target){
-				network->log()->notice(F("RelaySimulation: State OFF"));
-				this->state->setString(STATE_OFF);
-				updateModeAndAction();
-			} else if ((actual != oldActualTemperature || target != oldTargetTemperature) && actual >= (target + dz)){
-		
-				if (this->systemMode->equalsString(SYSTEM_MODE_FAN)){
-					this->state->setString(STATE_FAN);
-					network->log()->notice(F("RelaySimulation: State FAN"));
-				} else {
-					this->state->setString(STATE_COOLING);
-					network->log()->notice(F("RelaySimulation: State COOLING"));
-				}
-				updateModeAndAction();
-			}
-		}
-		oldActualTemperature=actual;
-		oldTargetTemperature=target;
+        if (!actualTemperature || !targetTemperature || !deadzoneTemp) return;
+        // A wired input owns state. Never replace its reading with a guess.
+        if (!isSupportingHeatingRelay() && !isSupportingCoolingRelay()) {
+            const char* next = STATE_OFF;
+            if (deviceOn->getBoolean() && !actualTemperature->isNull() && !targetTemperature->isNull()) {
+                const bool heat = getThermostatModel() == MODEL_BHT_002_GBLW ||
+                                  (systemMode && systemMode->equalsString(SYSTEM_MODE_HEAT));
+                const bool fan = systemMode && systemMode->equalsString(SYSTEM_MODE_FAN);
+                if (heat || fan || (systemMode && systemMode->equalsString(SYSTEM_MODE_COOL))) {
+                    // Fan and cooling share a demand direction. Neither can
+                    // inherit heating hysteresis, or vice versa.
+                    const char* active = heat ? STATE_HEATING : (fan ? STATE_FAN : STATE_COOLING);
+                    const double delta = targetTemperature->getDouble() - actualTemperature->getDouble();
+                    const double demand = heat ? delta : -delta;
+                    const bool running = heat ? state->equalsString(STATE_HEATING) :
+                        state->equalsString(STATE_COOLING) || state->equalsString(STATE_FAN);
+                    if (demand >= deadzoneTemp->getByte() || (demand > 0 && running))
+                        next = active;
+                }
+            }
+            // Without a physical input or a known setpoint there is no
+            // evidence for either heating or idle.
+            if (deviceOn->getBoolean() && (actualTemperature->isNull() || targetTemperature->isNull()))
+                next = nullptr;
+            state->setString(next);
+        }
+        updateModeAndAction();
 	}
 
     void schedulesModeToMcu(WProperty* property) {
     	if (!this->receivingDataFromMcu) {
-			network->log()->trace(F("schedulesModeToMcu %s"), property->c_str());
         	//55 AA 00 06 00 05 04 04 00 01 01
         	byte dt = (schedulesMode->equalsString(SCHEDULES_MODE_OFF) ? 0x01 : 0x00);
         	unsigned char deviceOnCommand[] = { 0x55, 0xAA, 0x00, 0x06, 0x00, 0x05,
         	                                    0x04, 0x04, 0x00, 0x01, dt};
         	commandCharsToSerial(11, deviceOnCommand);
-			if (schedulesMode->equalsString(SCHEDULES_MODE_OFF)){
-			} else if (schedulesMode->equalsString(SCHEDULES_MODE_AUTO)){
-			} else {
+			if (!schedulesMode->equalsString(SCHEDULES_MODE_OFF) && !schedulesMode->equalsString(SCHEDULES_MODE_AUTO)){
 				// correct to valid value
 				this->schedulesMode->setString(SCHEDULES_MODE_AUTO);
 			}
@@ -2005,117 +2510,108 @@ private:
 		}
 	}
 
-	void holdStateRequest(WProperty* property) {
-		if (holdState->equalsString(HOLD_STATE_ECO)){
-		} else if (schedulesMode->equalsString(SCHEDULES_MODE_OFF)){
-			this->holdState->setString(HOLD_STATE_MANUAL);
-		} else if (schedulesMode->equalsString(SCHEDULES_MODE_AUTO)){
-			this->holdState->setString(HOLD_STATE_SCHEDULER);
-		} else {
-			this->holdState->setString(HOLD_STATE_SCHEDULER);
-		}	
-	}
+    void holdStateRequest(WProperty*) {
+        holdFromScheduler();
+    }
 
-	void holdFromScheduler(){
-		if (ecoMode->getBoolean()){
-			//if ecoMode is On we must not return an holdState
-			holdState->setString(HOLD_STATE_ECO);
-		} else if (schedulesMode->equalsString(SCHEDULES_MODE_OFF)){
-			holdState->setString(HOLD_STATE_MANUAL);
-		} else {
-			holdState->setString(HOLD_STATE_SCHEDULER);
-		}
-	}
-
+    void holdFromScheduler() {
+        holdState->setSuppressOnChange();
+        holdState->setString(ecoMode->getBoolean() ? HOLD_STATE_ECO :
+                             schedulesMode->equalsString(SCHEDULES_MODE_OFF) ? HOLD_STATE_MANUAL :
+                             HOLD_STATE_SCHEDULER);
+    }
     void ecoModeToMcu(WProperty* property) {
+        lastScheduleTime = 0;
        	if (!this->receivingDataFromMcu) {
        		//55 AA 00 06 00 05 05 01 00 01 01
        		byte dt = (this->ecoMode->getBoolean() ? 0x01 : 0x00);
        		unsigned char deviceOnCommand[] = { 0x55, 0xAA, 0x00, 0x06, 0x00, 0x05,
        		                                    0x05, 0x01, 0x00, 0x01, dt};
        		commandCharsToSerial(11, deviceOnCommand);
-			holdFromScheduler();
        	}
+        holdFromScheduler();
+        updateTargetTemperature();
     }
- 	void modeToMcu(WProperty* property) {
-		network->log()->trace(F("modeToMcu %s"), property->c_str());
-		if (getThermostatModel() == MODEL_BHT_002_GBLW) {
-			if (this->mode->equalsString(MODE_OFF)){
-				this->deviceOn->setBoolean(false);
+    void modeToMcu(WProperty* property) {
+        // Power callbacks recompute mode in place. Snapshot only the choices
+        // before calling them, without copying a String on every command.
+        const bool off = property->equalsString(MODE_OFF);
+        if (getThermostatModel() == MODEL_BHT_002_GBLW) {
+            const bool automatic = property->equalsString(MODE_AUTO);
+            if (!off && !automatic && !property->equalsString(MODE_HEAT)) return;
+            deviceOn->setBoolean(!off);
+            // Powering down must not rewrite the schedule selector.
+            if (!off) schedulesMode->setString(automatic ? SCHEDULES_MODE_AUTO : SCHEDULES_MODE_OFF);
+        } else {
+            // BAC exposes the scheduler as a preset, not as an HVAC mode.
+            const char* system = property->equalsString(MODE_HEAT) ? SYSTEM_MODE_HEAT :
+                property->equalsString(MODE_COOL) ? SYSTEM_MODE_COOL :
+                property->equalsString(MODE_FAN) ? SYSTEM_MODE_FAN : nullptr;
+            if (!off && !system) return;
+            deviceOn->setBoolean(!off);
+            if (system) systemMode->setString(system);
+        }
+        updateRelaySimulation();
+    }
+	void presetToMcu(WProperty* property) {
+		if (this->mode->equalsString(MODE_OFF)){
+			//noop
+		} else if (this->preset->equalsString(PRESET_AWAY)){
+			this->ecoMode->setBoolean(true);
+		} else if (getThermostatModel() == MODEL_BAC_002_ALW && this->preset->equalsString(PRESET_SCHEDULER)){
+			this->ecoMode->setBoolean(false);
+			this->schedulesMode->setString(SCHEDULES_MODE_AUTO);
+			this->holdState->setString(HOLD_STATE_SCHEDULER);
+		} else {
+			this->ecoMode->setBoolean(false);
+			if (getThermostatModel() == MODEL_BAC_002_ALW){
 				this->schedulesMode->setString(SCHEDULES_MODE_OFF);
-			} else {
-				this->deviceOn->setBoolean(true);
-				if (this->mode->equalsString(MODE_AUTO)){
-					this->schedulesMode->setString(SCHEDULES_MODE_AUTO);
-				} else if (this->mode->equalsString(MODE_HEAT)){
-					this->schedulesMode->setString(SCHEDULES_MODE_OFF);
-				} else {
-					network->log()->warning(F("modeToMcu unknown mode %s"), property->c_str());
-				}
-			}
-		} else if (getThermostatModel() == MODEL_BAC_002_ALW){		
-			if (this->mode->equalsString(MODE_OFF)){
-				this->deviceOn->setBoolean(false);
-			} else {
-				this->deviceOn->setBoolean(true);
-				if (this->mode->equalsString(MODE_AUTO)){
-					// not really supported
-					this->schedulesMode->setString(SCHEDULES_MODE_AUTO);
-					this->holdState->setString(HOLD_STATE_SCHEDULER);
-					this->fanMode->setString(FAN_MODE_AUTO);
-					this->systemMode->setString(SYSTEM_MODE_COOL);
-				} else if (this->mode->equalsString(MODE_HEAT)){
-					this->systemMode->setString(SYSTEM_MODE_HEAT);
-				} else if (this->mode->equalsString(MODE_COOL)){
-					this->systemMode->setString(SYSTEM_MODE_COOL);
-				} else if (this->mode->equalsString(MODE_FAN)){
-					this->systemMode->setString(SYSTEM_MODE_FAN);
-				} else {
-					network->log()->warning(F("modeToMcu unknown mode %s"), property->c_str());
-				}
+				this->holdState->setString(HOLD_STATE_MANUAL);
 			}
 		}
 	}
 
+    // The selected mode and observed activity need not agree while a relay
+    // changes state. A single BAC wire cannot attest to the other outputs.
     void updateModeAndAction() {
-		if (!this->deviceOn->getBoolean()){
-			this->mode->setString(MODE_OFF);
-		} else {
-			if (getThermostatModel() == MODEL_BHT_002_GBLW){
-				if (this->schedulesMode->equalsString(SCHEDULES_MODE_AUTO)){
-					this->mode->setString(MODE_AUTO);
-				} else {
-					this->mode->setString(MODE_HEAT);
-				}
-			} else if (getThermostatModel() == MODEL_BAC_002_ALW){
-				if (this->systemMode->equalsString(SYSTEM_MODE_HEAT)){
-					this->mode->setString(MODE_HEAT);
-				} else if (this->systemMode->equalsString(SYSTEM_MODE_COOL)){
-					this->mode->setString(MODE_COOL);
-				} else if (this->systemMode->equalsString(SYSTEM_MODE_FAN)){
-					this->mode->setString(MODE_FAN);
-				} else {
-					// BUG
-				}
-			}
-		}
+        const bool on = deviceOn->getBoolean();
+        const char* selected = MODE_OFF;
+        const char* active = ACTION_HEATING;
+        if (on) {
+            if (getThermostatModel() == MODEL_BHT_002_GBLW) {
+                selected = schedulesMode->equalsString(SCHEDULES_MODE_AUTO) ? MODE_AUTO : MODE_HEAT;
+            } else if (systemMode->equalsString(SYSTEM_MODE_HEAT)) {
+                selected = MODE_HEAT;
+            } else if (systemMode->equalsString(SYSTEM_MODE_COOL)) {
+                selected = MODE_COOL;
+                active = ACTION_COOLING;
+            } else if (systemMode->equalsString(SYSTEM_MODE_FAN)) {
+                selected = MODE_FAN;
+                active = ACTION_FAN;
+            } else {
+                selected = active = nullptr;
+            }
+        }
+        // A status update must never send a command back to the controller.
+        mode->setSuppressOnChange();
+        mode->setString(selected);
+        const char* wire = isSupportingHeatingRelay() ? ACTION_HEATING :
+                           isSupportingCoolingRelay() ? ACTION_COOLING : nullptr;
+        if (state->isNull()) active = on ? nullptr : ACTION_OFF;
+        else if (state->equalsString(STATE_OFF)) {
+            if (!on) active = ACTION_OFF;
+            else active = wire && wire != active ? nullptr : ACTION_IDLE;
+        } else if (wire) active = wire;
+        action->setString(active);
+    }
 
-		// mode to action
-		if (this->mode->equalsString(MODE_OFF)) this->action->setString(ACTION_OFF);
-		else if (getThermostatModel() == MODEL_BAC_002_ALW) {
-			if (this->state->equalsString(STATE_OFF)){
-				this->action->setString(ACTION_IDLE);
-			} else if (this->systemMode->equalsString(SYSTEM_MODE_HEAT)){
-				this->action->setString(ACTION_HEATING);
-			} else if (this->systemMode->equalsString(SYSTEM_MODE_COOL)){
-				this->action->setString(ACTION_COOLING);
-			} else if (this->systemMode->equalsString(SYSTEM_MODE_FAN)){
-				this->action->setString(ACTION_FAN);
-			} 
-		} else if (getThermostatModel() == MODEL_BHT_002_GBLW){
-			if (this->state->equalsString(STATE_OFF)){
-				this->action->setString(ACTION_IDLE);
-			} else this->action->setString(ACTION_HEATING);
+	void updatePreset() {
+		if (this->ecoMode->getBoolean()){
+			this->preset->setString(PRESET_AWAY);
+		} else if (getThermostatModel() == MODEL_BAC_002_ALW && this->schedulesMode->equalsString(SCHEDULES_MODE_AUTO)){
+			this->preset->setString(PRESET_SCHEDULER);
+		} else {
+			this->preset->setString(PRESET_NONE);
 		}
 	}
 
@@ -2131,11 +2627,11 @@ private:
     }
 
     bool receivedSchedules() {
-    	return ((network->isDebug()) || (this->schedulesDataPoint != 0x00));
+        return !writes.schedulePending() && (network->isDebug() || schedulesDataPoint != 0);
     }
 
     void notifyState() {
-    	lastNotify = 0;
+        lastStateNotify = 0;
     }
 
     void notifySchedules() {
@@ -2143,16 +2639,31 @@ private:
     }
 
     void resetAll() {
-       	receiveIndex = -1;
-       	commandLength = -1;
+        receiveIndex = -1;
+        commandLength = -1;
+        recoveredHeader = false;
     }
 
 
 
-	void saveSettings(WProperty* property) {
-		network->log()->trace(F("saveSettings"));
-		network->getSettings()->save();
-	}
+    int saveSettings(bool resume) {
+        const byte bits = becaBits1->getByte();
+        const bool previous = !(bits & BECABITS1_SWITCHBACKOFF);
+        int error = 0;
+        if (previous != resume) {
+            auto* settings = network->getSettings();
+            if (!settings->beginUpdate()) error = 503;
+            else {
+                // This path is entered only on a change. Toggle the one persisted bit.
+                becaBits1->setByte(static_cast<byte>(bits ^ BECABITS1_SWITCHBACKOFF));
+                if (!settings->endUpdate()) error = 500;
+            }
+        }
+        // MQTT updates the property before its callback. Report the durable value on failure.
+        switchBackToAuto->setSuppressOnChange();
+        switchBackToAuto->setBoolean(error ? previous : resume);
+        return error;
+    }
 
 	bool hasDevicesWithHassAutodiscoverSupport(byte device){
 		for (unsigned int i=0; i<sizeof(devicesWithHassAutodiscoverSupport); i++){
@@ -2165,102 +2676,92 @@ private:
 		return hasDevicesWithHassAutodiscoverSupport(getThermostatModel());
 	}
 
-	bool hasInfoPage() {
+	bool hasInfoPage() override {
 		return true;
 	}
 
-	void printInfoPage(AsyncResponseStream* page) {
+	void printInfoPage(WCheckedPrint* page) override {
+#ifdef BECA_PANEL_CAPTURE
+        auto number = [page](const __FlashStringHelper* title, uint64_t value) {
+            htmlTableRowTitle(page, title);
+            page->print(static_cast<unsigned long long>(value));
+            htmlTableRowEnd(page);
+        };
+        number(F("UART boot ID:"), captureBootId);
+        number(F("UART RX overruns:"), captureOverruns);
+        number(F("UART RX errors:"), captureErrors);
+        number(F("UART RX count:"), captureRx.count);
+        htmlTableRowTitle(page, F("UART RX bytes:"));
+        captureRx.render(page);
+        htmlTableRowEnd(page);
+        number(F("UART TX count:"), captureTx.count);
+        htmlTableRowTitle(page, F("UART TX bytes:"));
+        captureTx.render(page);
+        htmlTableRowEnd(page);
+#endif
 
-		htmlTableRowTitle(page, F("MCU-Initialized:"));
-		page->print((this->isMcuInitialized() ? "Yes" : "No"));
-		htmlTableRowEnd(page);
+        auto age = [page](const __FlashStringHelper* label, unsigned long at) {
+            htmlTableRowTitle(page, label);
+            if (at) {
+                page->print((wMillis() - at) / 1000);
+                page->print(F(" seconds ago"));
+            } else page->print(F("None yet"));
+            htmlTableRowEnd(page);
+        };
+        auto row = [page](const __FlashStringHelper* label, const char* value) {
+            htmlTableRowTitle(page, label);
+            page->print(value && *value ? value : "Unknown");
+            htmlTableRowEnd(page);
+        };
+        auto reading = [page](const __FlashStringHelper* label, auto* property) {
+            htmlTableRowTitle(page, label);
+            if (property && !property->isNull()) {
+                page->print(property->getDouble(), 1);
+                page->print(F(" &deg;C"));
+            } else page->print(F("Unknown"));
+            htmlTableRowEnd(page);
+        };
 
-		htmlTableRowTitle(page, F("MCU-ID:"));
-		page->print(this->mcuId->c_str());
-		htmlTableRowEnd(page);
+        row(F("MCU-Initialized:"), isMcuInitialized() ? "Yes" : "No");
+        row(F("MCU-ID:"), htmlEscapedString(mcuId->c_str()).c_str());
+        age(F("Last MCU report:"), lastMcuReceived);
+        age(F("Last heartbeat sent:"), lastHeartBeat);
+        age(F("Last Time Request:"), lastTimeRequested);
+        age(F("Last Time Sent:"), lastTimeSent);
+        if (!controllerReady() || writes.pending()) {
+            row(F("Controller state:"), writes.pending() ? "Awaiting confirmation" : "Waiting for reports");
+            return;
+        }
 
-		htmlTableRowTitle(page, F("Device On:"));
-		page->print((deviceOn->getBoolean() ? "Device On" : "Device Off"));
-		htmlTableRowEnd(page);
-
-		htmlTableRowTitle(page, F("Current Temperature:"));
-		page->print(actualTemperature->getDouble());
-		htmlTableRowEnd(page);
-
-		if (getThermostatModel() == MODEL_BHT_002_GBLW && this->floorSensor->getBoolean()){
-			htmlTableRowTitle(page, F("Current Floor-Temperature:"));
-			page->print(actualFloorTemperature->getDouble());
-			htmlTableRowEnd(page);
-		}
-
-		htmlTableRowTitle(page, F("Target Temperature:"));
-		page->print(targetTemperature->getDouble());
-		htmlTableRowEnd(page);
-
-		htmlTableRowTitle(page, F("Current Mode:"));
-		page->print(mode->c_str());
-		htmlTableRowEnd(page);
-
-		htmlTableRowTitle(page, F("Schedules Mode:"));
-		page->print(schedulesMode->c_str());
-		htmlTableRowEnd(page);
-
-		htmlTableRowTitle(page, F("Eco Mode:"));
-		page->print((ecoMode->getBoolean() ? "Eco On" : "Eco Off"));
-		htmlTableRowEnd(page);
-
-		htmlTableRowTitle(page, F("Hold State:"));
-		page->print(holdState->c_str());
-		htmlTableRowEnd(page);
-
-		if (getThermostatModel() == MODEL_BAC_002_ALW){
-			htmlTableRowTitle(page, F("BAC-System Mode:"));
-			page->print(systemMode->c_str());
-			htmlTableRowEnd(page);
-
-			htmlTableRowTitle(page, F("Fan Mode:"));
-			page->print(fanMode->c_str());
-			htmlTableRowEnd(page);
-		}
-
-		htmlTableRowTitle(page, F("Current Action:"));
-		page->print(action->c_str());
-		htmlTableRowEnd(page);
-
-		if ((isSupportingHeatingRelay()) || (isSupportingCoolingRelay())) {
-			htmlTableRowTitle(page, F("Current State:"));
-			page->print(state->c_str());
-			htmlTableRowEnd(page);
-		}
-
-
-		htmlTableRowTitle(page, F("Last Heartbeat:"));
-		if (lastHeartBeat>0){
-			page->print((millis() - lastHeartBeat) / 1000);
-			page->print(" seconds ago");
-		} else {
-			page->print("no pulse");
-		}
-		htmlTableRowEnd(page);
-
-		htmlTableRowTitle(page, F("Last Time Request:"));
-		if (lastTimeRequested>0){
-			page->print((millis() - lastTimeRequested) / 1000);
-			page->print(" seconds ago");
-		} else {
-			page->print("never requested");
-		}
-		htmlTableRowEnd(page);
-
-		htmlTableRowTitle(page, F("Last Time Sent:"));
-		if (lastTimeSent>0){
-			page->print((millis() - lastTimeSent) / 1000);
-			page->print(" seconds ago");
-		} else {
-			page->print("never requested");
-		}
-		htmlTableRowEnd(page);
-	}
+        row(F("Device On:"), deviceOn->getBoolean() ? "On" : "Off");
+        reading(F("Current Temperature:"), actualTemperature);
+        if (calibrationSteps) reading(F("Temperature offset:"), temperatureOffset);
+        if (actualFloorTemperature) reading(F("Current Floor-Temperature:"), actualFloorTemperature);
+        if (getThermostatModel() == MODEL_BHT_002_GBLW) {
+            auto raw = [page](const __FlashStringHelper* label, int32_t value) {
+                htmlTableRowTitle(page, label);
+                page->print(value);
+                htmlTableRowEnd(page);
+            };
+            if (actualTemperature->isNull()) raw(F("Sensor raw (0x03):"), panel.temperature);
+            if (panel.floor != INT32_MIN) raw(F("Floor raw (0x66):"), panel.floor);
+            if (panel.sensor >= 0) raw(F("Sensor code (0x67):"), panel.sensor);
+            if (panel.floorFlag >= 0) raw(F("Floor flag (0x68):"), panel.floorFlag);
+        }
+        reading(F("Target Temperature:"), targetTemperature);
+        row(F("Current Mode:"), mode->c_str());
+        row(F("Schedules Mode:"), schedulesMode->c_str());
+        row(F("Eco Mode:"), ecoMode->getBoolean() ? "On" : "Off");
+        row(F("Hold State:"), holdState->c_str());
+        if (getThermostatModel() == MODEL_BAC_002_ALW) {
+            row(F("BAC-System Mode:"), systemMode->c_str());
+            row(F("Fan Mode:"), fanMode->c_str());
+        }
+        row(F("Current Action:"), action->c_str());
+        const bool wired = isSupportingHeatingRelay() || isSupportingCoolingRelay();
+        row(F("Activity source:"), wired ? "Relay input" : "Estimated from temperatures");
+        if (wired) row(F("Current State:"), state->c_str());
+    }
 };
 
 

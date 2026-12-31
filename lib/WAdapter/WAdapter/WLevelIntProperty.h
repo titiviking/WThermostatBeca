@@ -8,9 +8,12 @@ const char* ATTYPE_LEVELINT PROGMEM = "LevelIntProperty";
 class WLevelIntProperty: public WProperty {
 public:
 	WLevelIntProperty(const char* id, const char* title, int minimum, int maximum)
-	: WProperty(id, title, INTEGER) {
-		this->atType = ATTYPE_LEVEL;
-		this->minimum = minimum;
+        : WLevelIntProperty(id, title, WMinimum<int>(minimum), maximum) {}
+
+    WLevelIntProperty(const char* id, const char* title, WMinimum<int> minimum, int maximum)
+        : WProperty(id, title, INTEGER) {
+		this->atType = ATTYPE_LEVELINT;
+		this->minimum = minimum.value;
 		this->maximum = maximum;
 	}
 
@@ -30,10 +33,14 @@ public:
 		this->maximum = maximum;
 	}
 
-	void toJsonStructureAdditionalParameters(WJson* json) {
+	void toJsonStructureAdditionalParameters(WJson* json) override {
 		json->propertyInteger(STR_MINIMUM, this->getMinimum());
 		json->propertyInteger(STR_MAXIMUM, this->getMaximum());
 	}
+
+    bool isValidValue(const String& value) override {
+        return WProperty::isValidValue(value) && value.toInt() >= minimum && value.toInt() <= maximum;
+    }
 
 protected:
 

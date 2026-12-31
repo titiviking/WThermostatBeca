@@ -1,6 +1,8 @@
-#ifndef _W_LOG_H
-#define _W_LOG_H
+#ifndef W_LOG_H
+#define W_LOG_H
 
+#include "WArguments.h"
+#include <utility>
 #include <inttypes.h>
 #include <stdarg.h>
 #include "Arduino.h"
@@ -57,12 +59,19 @@ typedef void (*printfunction)(Print*);
 
 class WLog {
 public:
-	WLog(int levelConsole, int levelNetwork, Print *output, bool showLevelConsole = true) {
-		setLevelConsole(levelConsole);
+	WLog(int levelConsole, int levelNetwork, Print *output, bool showLevelConsole = true)
+        : WLog(WConsoleLogLevel(levelConsole), levelNetwork, output, showLevelConsole) {}
+
+    WLog(WConsoleLogLevel levelConsole, int levelNetwork, Print *output, bool showLevelConsole = true) {
+		setLevelConsole(levelConsole.value);
 		setShowLevelConsole(showLevelConsole);
 		setLevelNetwork(levelNetwork);
 		_logOutput = output;
 	}
+
+    bool isEnabled(int level) const {
+        return level >= LOG_LEVEL_FATAL && (level <= _levelConsole || level <= _levelNetwork);
+    }
 
 	void setLevelConsole(int level) {
 		_levelConsole = constrain(level, LOG_LEVEL_SILENT, LOG_LEVEL_VERBOSE);
@@ -110,11 +119,11 @@ public:
     typedef std::function<void(int level, const char * message)> TCommandHandlerFunction;
 
 	void setOnLogCommand(TCommandHandlerFunction LogCommand) {
-    	this->onLogCommand = LogCommand;
+    	this->onLogCommand = std::move(LogCommand);
     }
 
 	template<class T> void printLevel(int level, T msg, ...) {
-		if (level > _levelConsole && level > _levelNetwork) {
+		if (!isEnabled(level)) {
 			return;
 		}
 
@@ -152,17 +161,9 @@ private:
     }
 
 	void print(int level, const __FlashStringHelper *format, va_list args) {
-		char logbuf[256];
-		size_t size = sizeof logbuf;
-		PGM_P p = reinterpret_cast<PGM_P>(format);
-		char c;
-		unsigned int pos=0;
-		for(; pos < size-1 && (c = pgm_read_byte(p++)) != 0; pos++) {
-				logbuf[pos]=c;	
-		}
-		logbuf[pos]=0;
-		print(level, logbuf, args);
-	}
+        // vsnprintf_P already reads formats from flash; avoid a second stack buffer.
+        print(level, reinterpret_cast<const char*>(format), args);
+    }
 
 
 

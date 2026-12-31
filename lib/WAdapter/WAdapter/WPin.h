@@ -8,7 +8,7 @@ public:
 	WPin(int pin, int mode) {
 		this->pin = pin;
 		this->property = nullptr;
-		if (this->isInitialized() && ((mode == INPUT) || (mode == OUTPUT) || (mode == INPUT_PULLUP))) {
+		if (pin >= 0 && ((mode == INPUT) || (mode == OUTPUT) || (mode == INPUT_PULLUP))) {
 			pinMode(this->pin, mode);
 		}
 	}

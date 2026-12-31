@@ -1,6 +1,8 @@
 #ifndef W_DEVICE_H
 #define W_DEVICE_H
 
+#include <new>
+#include "WArguments.h"
 #include "WProperty.h"
 #include "WLevelProperty.h"
 #include "WOnOffProperty.h"
@@ -37,18 +39,20 @@ const char * URI_SEP PROGMEM = "/";
 
 class WNetwork;
 
-class WDevice {
+class WDevice : public WWritePolicy {
 public:
-	WDevice(WNetwork* network, const char* id, const char* name, const char* rootname, const char* type) {
+	WDevice(const WDevice&) = delete;
+	WDevice& operator=(const WDevice&) = delete;
+	WDevice(WNetwork* network, const char* id, const char* name, const char* rootname, const char* type)
+        : WDevice(network, id, WTextTitle(name), rootname, WDeviceType(type)) {}
+
+    WDevice(WNetwork* network, const char* id, WTextTitle name, const char* rootname, WDeviceType type) {
 		this->network = network;
 		this->id = id;
-		this->name = name;
-		size_t size=strlen(rootname)+strlen(name) +1+1;
-		this->fullname=(char*)malloc(size);
-		snprintf_P(this->fullname, size, "%s_%s", rootname, name);
-		this->type = type;
+		this->name = name.value;
+		this->fullname = rootname ? makeFullName(rootname, name.value) : nullptr;
+		this->type = type.value;
 		this->visibility = ALL;
-		//this->webSocket = nullptr;
 		this->providingConfigPage = true;
 		this->configNeedsReboot = true;
 		this->mainDevice = true;
@@ -58,8 +62,16 @@ public:
 		this->mqttSendChangedValues = false;
 	}
 
-	~WDevice() {
-		//if (webSocket) delete webSocket;
+    // Built-in devices use the network ID once it becomes available, even after
+    // a failed settings read. Only WebThings requests need the combined name.
+    template<class Network>
+    WDevice(Network* owner, const char* id, const char* name, const char* type)
+        : WDevice(owner, id, name, nullptr, type) {
+        rootGetter = [](WNetwork* n) { return static_cast<Network*>(n)->getIdx(); };
+    }
+
+	virtual ~WDevice() {
+		delete[] fullname;
 	}
 
 	const char* getId() {
@@ -72,7 +84,11 @@ public:
 
 
 	const char* getFullName() {
-		return fullname;
+		if (!fullname && rootGetter && network) {
+            const char* root = rootGetter(network);
+            if (root && *root) fullname = makeFullName(root, name);
+        }
+        return fullname ? fullname : name;
 	}
 
 	const char* getType() {
@@ -133,10 +149,11 @@ public:
 
 	virtual void toJsonStructure(WJson* json, const char* deviceHRef, WPropertyVisibility visibility) {
 		json->beginObject();
-		json->propertyString(STR_NAME, this->getFullName());
+		const char* fullName = getFullName();
+		json->propertyString(STR_NAME, fullName);
 		String href((String)deviceHRef+URI_SEP+this->getId());
 		json->propertyString(STR_CONTEXT, STR_IOTDOTMOZILLA);
-		json->propertyString(STR_TITLE,  this->getFullName());
+		json->propertyString(STR_TITLE, fullName);
 		//type
 		json->beginArray(STR_TYPE);
 		json->string(getType());
@@ -168,15 +185,17 @@ public:
     	if (statusLed != nullptr) {
     		statusLed->loop(now);
     	}
-    	/*if (webSocket != nullptr) {
-    		webSocket->loop();
-    	}*/
     	WPin* pin = this->firstPin;
     	while (pin != nullptr) {
     		pin->loop(now);
     		pin = pin->next;
     	}
     }
+
+#ifndef MINIMAL
+    virtual void printHomeControls(WCheckedPrint*) {}
+    virtual bool submitHomeControl(AsyncWebServerRequest*) { return false; }
+#endif
 
     virtual bool isProvidingConfigPage() {
     	return providingConfigPage;
@@ -185,7 +204,7 @@ public:
     	return configNeedsReboot;
     }
 
-    virtual void printConfigPage(AsyncWebServerRequest *request, AsyncResponseStream* page) {
+    virtual void printConfigPage(AsyncWebServerRequest *request, WCheckedPrint* page) {
 
     }
 
@@ -197,9 +216,7 @@ public:
 
     }
 
-    virtual void handleUnknownMqttCallback(String completeTopic, String partialTopic, String payload, unsigned int length) {
-
-    }
+    virtual void handleUnknownMqttCallback(const String&, const String&, const String&, unsigned int) {}
 
     virtual WLed* getStatusLed() {
     	return this->statusLed;
@@ -207,6 +224,11 @@ public:
 
     virtual bool isDeviceStateComplete() {
         return true;
+    }
+
+    // A controller can accept another command while a preceding report is in flight.
+    virtual bool acceptsCommands() {
+        return isDeviceStateComplete();
     }
 
     virtual void on() {
@@ -271,7 +293,7 @@ public:
 	virtual bool hasInfoPage() {
 		return false;
 	}
-	virtual void printInfoPage(AsyncResponseStream* page) {
+	virtual void printInfoPage(WCheckedPrint* page) {
 	}
 
 	virtual void webserverInitHook(AsyncWebServer *webServer) {
@@ -282,7 +304,6 @@ public:
 	}
 
     WDevice* next = nullptr;
-    //WebSocketsServer* webSocket;
 	WProperty* firstProperty = nullptr;
 	WProperty* lastProperty = nullptr;
 	WPage* firstPage= nullptr;
@@ -301,9 +322,24 @@ protected:
 	bool mqttRetain;
 	bool mqttSendChangedValues;
 
+#ifndef MINIMAL
+public:
+    bool stateRetryPending = false;
+    bool propertyReplyPending = false;
+    uint32_t lastStateFailure = 0;
+#endif
+
 private:
 	const char* id;
 	const char* name;
+    static char* makeFullName(const char* root, const char* name) {
+        const size_t size = strlen(root) + strlen(name) + 2;
+        char* value = new (std::nothrow) char[size];
+        if (value) snprintf_P(value, size, "%s_%s", root, name);
+        return value;
+    }
+
+    const char* (*rootGetter)(WNetwork*) = nullptr;
 	char* fullname;
 	const char* type;
 

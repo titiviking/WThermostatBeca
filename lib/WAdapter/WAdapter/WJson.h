@@ -1,7 +1,10 @@
-#ifndef _WJSON_H__
-#define _WJSON_H__
+#ifndef W_JSON_H
+#define W_JSON_H
 
+#include "WJsonEncoding.h"
+#include "WArguments.h"
 #include "Arduino.h"
+#include "cstrreplace.h"
 
 const static char BBEGIN = '[';
 const static char BEND = ']';
@@ -86,6 +89,8 @@ public:
 
 	WJson& endArray() {
 		stream->print(BEND);
+		firstElement = false;
+		separatorAlreadyCalled = false;
 		return *this;
 	}
 
@@ -126,13 +131,26 @@ public:
 	}
 
 	WJson& propertyString(const char* name, const char *value1, const char *value2, const char *value3, const char *value4, const char *value5, const char *value6, const char *value7, const char *value8, const char *value9, const char *value10) {
+        return propertyString(WJsonName(name), value1, value2, value3, value4, value5, value6, value7, value8, value9, value10);
+    }
+
+    WJson& propertyString(WJsonName name, const char *value1, const char *value2, const char *value3, const char *value4, const char *value5, const char *value6, const char *value7, const char *value8, const char *value9, const char *value10) {
 		ifSeparator();
 		separatorAlreadyCalled = true;
-		memberName(name);
+		memberName(name.value);
 		string(value1, value2, value3, value4, value5, value6, value7, value8, value9, value10);
 		separatorAlreadyCalled = false;
 		return *this;
 	}
+
+    WJson& propertyNull(const char* name) {
+        ifSeparator();
+        separatorAlreadyCalled = true;
+        memberName(name);
+        stream->print(JSON_NULL);
+        separatorAlreadyCalled = false;
+        return *this;
+    }
 
 	WJson& propertyInteger(const char* name, int value) {
 		ifSeparator();
@@ -224,20 +242,38 @@ public:
 		return string(text1, text2, text3, text4, text5, text6, text7, text8, text9, nullptr);
 	}
 
+    void streamPrintQuoted(Print* output, const char* text) {
+        if (!text) return;
+        const char digits[] = "0123456789abcdef";
+        for (const unsigned char* c = reinterpret_cast<const unsigned char*>(text); *c; ++c) {
+            const unsigned ch = *c;
+            if (ch == '"' || ch == '\\') { output->write('\\'); output->write(*c); }
+            else if (ch < 0x20U) {
+                output->print("\\u00");
+                output->write(digits[ch >> 4U]); output->write(digits[ch & 15U]);
+            } else if (ch < 0x80U) output->write(*c);
+            else {
+                const unsigned length = WJsonEncoding::utf8Length(c);
+                if (!length) output->print("\\ufffd");
+                else { output->write(c, length); c += length - 1; }
+            }
+        }
+    }
+
 	WJson& string(const char *text1, const char *text2, const char *text3, const char *text4, const char *text5, const char *text6, const char *text7, const char *text8, const char *text9, const char *text10) {
 		if (!separatorAlreadyCalled)
 			ifSeparator();
 		stream->print(QUOTE);
-		if (text1 != nullptr) stream->print(text1);
-		if (text2 != nullptr) stream->print(text2);
-		if (text3 != nullptr) stream->print(text3);
-		if (text4 != nullptr) stream->print(text4);
-		if (text5 != nullptr) stream->print(text5);
-		if (text6 != nullptr) stream->print(text6);
-		if (text7 != nullptr) stream->print(text7);
-		if (text8 != nullptr) stream->print(text8);
-		if (text9 != nullptr) stream->print(text9);
-		if (text10 != nullptr) stream->print(text10);
+		if (text1 != nullptr) streamPrintQuoted(stream, text1);
+		if (text2 != nullptr) streamPrintQuoted(stream, text2);
+		if (text3 != nullptr) streamPrintQuoted(stream, text3);
+		if (text4 != nullptr) streamPrintQuoted(stream, text4);
+		if (text5 != nullptr) streamPrintQuoted(stream, text5);
+		if (text6 != nullptr) streamPrintQuoted(stream, text6);
+		if (text7 != nullptr) streamPrintQuoted(stream, text7);
+		if (text8 != nullptr) streamPrintQuoted(stream, text8);
+		if (text9 != nullptr) streamPrintQuoted(stream, text9);
+		if (text10 != nullptr) streamPrintQuoted(stream, text10);
 		stream->print(QUOTE);
 		return *this;
 	}
@@ -249,7 +285,7 @@ public:
 		return *this;
 	}
 
-	WJson& numberLong(unsigned long number) {
+	WJson& numberLong(long number) {
 		if (!separatorAlreadyCalled)
 			ifSeparator();
 		stream->print(number, DEC);
@@ -273,7 +309,9 @@ public:
 	WJson& numberDouble(double number) {
 		if (!separatorAlreadyCalled)
 			ifSeparator();
-		stream->print(number);
+		char text[32];
+        if (const char* special = WJsonEncoding::exceptionalDouble(number, text)) stream->print(special);
+        else stream->print(number);
 		return *this;
 	}
 

@@ -26,16 +26,6 @@ public:
 		}
 		blinkOn = false;
 		lastBlinkOn = 0;
-		/*if (ledOn != isOn()) {
-			this->ledOn = ledOn;
-			digitalWrite(this->getPin(), ledOn ? LOW : HIGH);
-			if (this->ledOn) {
-				blinkOn = true;
-				lastBlinkOn = millis();
-			}
-			log("Switch LED " + String(ledOn ? "on" : "off") + ". pin:" + String(this->getPin()));
-			notify(true);
-		}*/
 	}
 
 	void setOn(bool ledOn, unsigned long blinkMillis) {
@@ -55,14 +45,14 @@ public:
 	}
 
 	void toggle() {
-		setOn(isOn() ? false : true);
+		setOn(!isOn());
 	}
 
 	bool isBlinking() {
 		return (this->blinkMillis > 0);
 	}
 
-	void loop(unsigned long now) {
+	void loop(unsigned long now) override {
 		if (isOn()) {
 			if (isBlinking()) {
 				if ((lastBlinkOn == 0) || (now - lastBlinkOn > this->blinkMillis)) {
@@ -77,17 +67,11 @@ public:
 			//switchoff
 			digitalWrite(this->getPin(), HIGH);
 		}
-		/*if ((isOn()) && (isBlinking()) && (now - lastBlinkOn > this->blinkMillis)) {
-			blinkOn = !blinkOn;
-			lastBlinkOn = now;
-			digitalWrite(this->getPin(), blinkOn ? LOW : HIGH);
-		}*/
 	}
 
-protected:
 private:
-	bool ledOn, blinkOn;
-	unsigned long blinkMillis, lastBlinkOn;
+	bool ledOn = false, blinkOn = false;
+	unsigned long blinkMillis = 0, lastBlinkOn = 0;
 };
 
 #endif

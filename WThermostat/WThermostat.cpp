@@ -4,6 +4,7 @@
 #ifndef MINIMAL
 #include "WBecaDevice.h"
 #include "WClock.h"
+#include "WMacAlarm.h"
 #include "WLogDevice.h"
 #include "../lib/WAdapter/WAdapter/WNetworkDevice.h"
 #endif
@@ -45,7 +46,13 @@ WClock *wClock;
 #endif
 
 void setup() {
+#ifdef MINIMAL
+    Serial.begin(SERIALSPEED, SERIAL_8N1, SERIAL_TX_ONLY);
+#else
+    // Retain a full MCU burst while the network stack is busy.
+    Serial.setRxBufferSize(1024);
     Serial.begin(SERIALSPEED);
+#endif
 
     // Wifi and Mqtt connection
     network = new WNetwork(SERIALDEBUG, APPLICATION, FULLVERSION, NO_LED, FLAG_OPTIONS_APPLICATION);
@@ -57,13 +64,13 @@ void setup() {
             if (network->isWifiConnected()) {
                 becaDevice->reportNetworkToMcu(mcuNetworkMode::MCU_NETWORKMODE_CONNECTEDCLOUD);
                 if (network->isMqttConnected()) {
-                    becaDevice->queryAllDPs();
+                    becaDevice->refreshMqttState();
                 }
             } else {
                 becaDevice->reportNetworkToMcu(mcuNetworkMode::MCU_NETWORKMODE_NOTCONNECTED);
             }
         }
-        if (networkDevice) networkDevice->connectionChange();
+        if (networkDevice) networkDevice->updateRssi();
     });
     network->setOnConfigurationFinished([]() {
         // Switch blinking thermostat in normal operating mode back
@@ -76,26 +83,22 @@ void setup() {
     network->log()->trace(F("Loading Network (%d)"), ESP.getMaxFreeBlockSize());
     networkDevice = new WNetworkDev(network, APPLICATION);
     network->addDevice(networkDevice);
-    network->log()->trace(F("Loading Network Done (%d)"), ESP.getMaxFreeBlockSize());
 
     // KaClock - time sync
     network->log()->trace(F("Loading Clock (%d)"), ESP.getMaxFreeBlockSize());
     wClock = new WClock(network, APPLICATION);
     network->addDevice(wClock);
     wClock->setOnTimeUpdate([]() { becaDevice->sendActualTimeToBecaRequested(true); });
-    wClock->setOnError([](const char *error) {
-        network->log()->error(F("Clock Error: %s"), error);
-    });
-    network->log()->trace(F("Loading Clock Done (%d)"), ESP.getMaxFreeBlockSize());
 
     // Communication between ESP and Beca-Mcu
     network->log()->trace(F("Loading BecaDevice (%d)"), ESP.getMaxFreeBlockSize());
     becaDevice = new WBecaDevice(network, wClock);
+    network->setOnNetworkWait([]() { becaDevice->serviceSerial(wMillis()); });
     becaDevice->setMqttSendChangedValues(true);
     network->addDevice(becaDevice);
 
     becaDevice->setOnConfigurationRequest([]() {
-        network->setDesiredModeAp();
+        network->startLocalRecovery();
         return true;
     });
     becaDevice->setOnPowerButtonOn([]() {
@@ -105,19 +108,21 @@ void setup() {
         network->setDesiredModeStation();
         return true;
     });
-    network->log()->trace(F("Loading BecaDevice Done (%d)"), ESP.getMaxFreeBlockSize());
 
     // add MQTTLog
     network->log()->trace(F("Loading LogDevice (%d)"), ESP.getMaxFreeBlockSize());
     logDevice = new WLogDevice(network);
     network->addDevice(logDevice);
-    network->log()->trace(F("Loading LogDevice Done (%d)"), ESP.getMaxFreeBlockSize());
 
+    network->migrateRecoverySettings();
     if (network->getSettings()->settingsNeedsUpdate()){
         network->deleteSettingsOld();
         network->log()->trace(F("Writing Config (%d)"), ESP.getMaxFreeBlockSize());
         #ifndef DEBUG
-        network->getSettings()->save();
+        if (!network->getSettings()->save()) {
+            network->getSettings()->writesEnabled = false;
+            network->log()->error(F("Settings migration failed; writes disabled until network settings are saved successfully"));
+        }
         #else
         network->log()->trace(F("Writing Config - not really, because debug MODE"));
         #endif
@@ -130,15 +135,33 @@ void setup() {
 #endif
     network->log()->trace(F("Starting Webserver (%d)"), ESP.getMaxFreeBlockSize());
     network->startWebServer();
-    network->log()->trace(F("Starting Webserver Done (%d)"), ESP.getMaxFreeBlockSize());
 
     network->log()->trace(F("Starting initStatic (%d)"), ESP.getMaxFreeBlockSize());
     initStatic();
     network->log()->trace(F("Starting initStatic Done (%d)"), ESP.getMaxFreeBlockSize());
-
+#ifndef MINIMAL
+    wCounter.begin(system_rtc_clock_cali_proc());
+#endif
 }
 
 void loop() {
-    network->loop(millis());
+#if !defined(MINIMAL) && defined(ARDUINO_ARCH_ESP8266) && defined(NONOSDK305)
+    // See wDev_MacTim1Arm in NONOS 3.0.5. Skip a split timer read across
+    // rollover. Recheck both alarm words before overriding an SDK decision.
+    static WMacAlarm watchdogAlarm;
+    const volatile uint32_t* timer = reinterpret_cast<const volatile uint32_t*>(0x3ff21048);
+    const volatile uint32_t* target = reinterpret_cast<const volatile uint32_t*>(0x3ff210cc);
+    const uint32_t hi = timer[1];
+    const uint64_t counter = (static_cast<uint64_t>(hi) << 32U) | timer[0];
+    const uint32_t upper = target[1];
+    const uint64_t alarm = (static_cast<uint64_t>(upper) << 32U) | target[0];
+    if (hi == timer[1] && watchdogAlarm.displaced(counter, alarm) && upper == target[1] &&
+        static_cast<uint32_t>(alarm) == target[0] && !network->isUpdateRunning()) {
+        // restart requires a preceding stop. Keep these SDK calls adjacent.
+        system_soft_wdt_stop();
+        system_soft_wdt_restart();
+    }
+#endif
+    network->loop(wMillis());
     delay(50);
 }

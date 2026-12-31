@@ -1,565 +1,211 @@
-# WThermostat - FAS-Fork
+# WThermostat – titiviking fork
 
-[![GitHub version](https://img.shields.io/github/release/fashberg/WThermostatBeca.svg)](https://github.com/fashberg/WThermostatBeca/releases/latest)
-[![GitHub release (latest by date including pre-releases)](https://img.shields.io/github/v/release/fashberg/WThermostatBeca?include_prereleases&label=beta)](https://github.com/fashberg/WThermostatBeca/releases)
-[![GitHub download](https://img.shields.io/github/downloads/fashberg/WThermostatBeca/total.svg)](https://github.com/fashberg/WThermostatBeca/releases/latest)
-[![Gitpod ready-to-code](https://img.shields.io/badge/Gitpod-ready--to--code-blue?logo=gitpod)](https://gitpod.io/#https://github.com/fashberg/WThermostatBeca)
-[![travis-ci-status](https://api.travis-ci.org/fashberg/WThermostatBeca.svg?branch=master)](https://travis-ci.org/github/fashberg/WThermostatBeca)
+Control a compatible **ESP8266 Beca, Moes or Qiumi thermostat** from a browser on your own network. Add Home Assistant or another MQTT client if you want automation. The thermostat's own controller continues to run its display, sensors and stored programs.
 
-Fork of <https://github.com/klausahrenberg/WThermostatBeca> with some new features.
+This fork is **[WThermostat-Labo](https://github.com/labodj/WThermostatBeca-labo) 1.28.6 plus temperature calibration and an upgrade path that keeps your settings from 1.20.beta1-jrs and 1.20.titiviking**.
 
-Replaces original Tuya firmware on Beca/Moes/Qiumi thermostat with ESP8266 WiFi module.
+**[Download the latest firmware](https://github.com/titiviking/WThermostatBeca/releases/latest)** · [Check your hardware](#hardware-compatibility) · [Upgrade an existing thermostat](#upgrade-an-existing-thermostat) · [Version history](Changes.md)
 
-## Supported Devices
+[![Build](https://github.com/titiviking/WThermostatBeca/actions/workflows/build.yml/badge.svg)](https://github.com/titiviking/WThermostatBeca/actions/workflows/build.yml)
 
-The firmware has been tested or reported to work with following devices:
+## What this fork adds to WThermostat-Labo
 
-* BHT-002 WiFi Thermostat
-  * BHT-002-GALW (Water/Gas heating)
-  * BHT-002-GBLW (Electrical floor heating)
-  * BHT-002-GCLW (Water/Gas Boiler)
-* BHT-6000 WiFi Thermostat
-  * BHT-6000-GALW, BHT-6000-GBLW, BHT-6000-GCLW
-* BHT-3000 WiFi Thermostat
-  * BHT-3000-GALW, BHT-3000-GBLW, BHT-3000-GCLW
-  * also known as BTH-3000L-ABLW, BTH-3000L-GBLW, BTH-3000L-GCLW
-* BAC-1000-ALW WiFi Thermostat for Conditioning (heating, cooling, ventilation)
-  * also known as BAC-002-ALW
+| Feature | What it does |
+|---|---|
+| **Temperature calibration** | Corrects a thermostat that reads too high or too low by up to ±5 °C, in steps the panel can use (0.5 °C on most). Set it in the browser, over MQTT or in Home Assistant. The panel receives corrected targets, so heating follows the corrected temperature. [How it works](#temperature-calibration) |
+| **Upgrade from 1.20.beta1-jrs or 1.20.titiviking** | Those builds store a longer Wi-Fi password field, which moves every later setting. This fork recognizes that layout and keeps the network, MQTT, clock, thermostat and log settings. [Upgrade steps](#upgrade-from-120beta1-jrs-or-120titiviking) |
+| **Device name on the local network** | With WebThings enabled, mDNS announces `<device-name>.local` instead of an IP address. |
 
-![homeassistant](docs/images/bac-002-wifi.jpg)
+On a BHT-6000, the upgrade from 1.20.titiviking kept the Wi-Fi and MQTT connection, and the panel took over a −0.5 °C calibration in schedule mode. Everything else, including other models, is covered by simulated tests only. The [fork review](docs/merged-forks.md) lists which changes from other forks were adopted or left out, and why.
 
-## Features
+## Differences from the fashberg firmware
 
-* No Cloud dependencies!
-* Enables thermostat to communicate via MQTT and/or Mozilla WebThings
-* Autodiscovery for WebThings via mDNS
-* Configuration of connection, device parameters and schedules via web interface
-* Provides NTP, time zone handling and Daylight-Saving-Calculation to set the clock of thermostat
-* Provides Fallback to Access Point mode if requested using panel-buttons
-* Reading and setting of all parameters via MQTT
-* Reading and setting of main parameters via WebThings
-* Only BHT-002-GxLW: actualFloorTemperature (external temperature sensor)
-* Only BAC-002-ALW: fanSpeed:auto|low|medium|high; systemMode:cooling|heating|ventilation
-* Reading and setting of time schedules via MQTT
-* Reading and setting of Schedules via Web-GUI
-* Automatic switching back to temperature-scheduling from manual mode next schedule interval (optional)
-* **FAS-Fork enhancements**
-  * RelayStateCalculation - shows current state of heating/cooling - without soldering _(fas)_
-  * Autodiscovery for Home Assistant via MQTT _(fas)_
-  * Logging to MQTT _(fas)_
-  * Logging to WebBrowser using Websockets _(fas)_
-  * Captive Portal support for setup _(fas)_
-  * show password in cleartext for setup _(fas)_
-  * TimeBug Workaround (precicion fixed to 1 sec) _(fas)_
-  * All State Information at status page _(fas)_
-  * GitPod-Support _(fas)_
-  * PlatformIO Direct OTA-Upload to device _(fas)_
-  * Eco-Mode fixed to 20 degrees _(fas)_
-  * RSSI Information (Info-Page, MQTT and Home-Assistant Support) _(fas)_
-  * More detailed Documentation _(fas)_
+These improvements come from WThermostat-Labo and are all included. WThermostat-Labo builds on the local web interface, MQTT API and thermostat profiles from the original projects. If you already run the fashberg firmware, these are the changes you will notice. [Fashberg firmware](https://github.com/fashberg/WThermostatBeca) · [Original project by Klaus Ahrenberg](https://github.com/klausahrenberg/WThermostatBeca)
 
-_(fas)_: Only available in -fas version
+| When you use the thermostat | What the Labo fork improves |
+|---|---|
+| Change the temperature or program | Preview a setpoint on the dial, check the next period and verify the controller's response. The weekly editor can recover a draft or detect a program changed elsewhere. |
+| Open Home Assistant after a restart | Discovery restores the climate entity, supported sensors and diagnostics. The thermostat waits for valid controller data before showing availability and republishes discovery after a broker or Home Assistant restart. Existing supported entity IDs are preserved. |
+| Lose Wi-Fi, MQTT or internet time | Wi-Fi reconnects, including to an optionally locked access point. MQTT backs off after a rejected login and retries pending updates. The clock runs for up to 48 hours after its last valid sync. Daylight-saving changes and the weekday sent to the panel stay consistent across midnight. |
+| Save settings or lose power | Checked saves preserve recognized legacy settings, credentials and device identity. Two flash sectors hold successive settings snapshots. After an interrupted save the ESP can recover a complete snapshot. Saving identical settings avoids another erase. |
+| Configure or diagnose a device | Administrator login protects configuration and OTA by default. Full-length Wi-Fi credentials are supported. Complete schedule forms, a live log, clearer status and a confirmation before MCU resync make local maintenance easier. |
+| Run on a 1 MiB ESP8266 | Bounded web and MQTT responses, fixes for partial TCP writes and paced retries reduce work under memory pressure. Disabled temperature logs skip formatting. Release builds include verified images, checksums and matching debug symbols. |
 
-## Hardware-Versions
+## Hardware compatibility
 
-You need the WiFi Version! (W in product name suffix, like -GAL**W**). There are also a versions without WLAN (Offline-Version and ZigBee-Version (-GALZBW)). See [Diagnose Can we add WiFi to Non-WiFi Thermostat bac-002.pdf](./docs/Diagnose%20Can%20we%20add%20WiFi%20to%20Non-WiFi%20Thermostat%20bac-002.pdf)
+Check the **Wi-Fi module and thermostat controller profile** before downloading. Similar-looking thermostats can contain different chips. This project targets the ESP8266 with a compatible MCU protocol and 1 MiB flash. A Wi-Fi logo or model suffix alone is insufficient.
 
-The BHT Version is for heating only. The BAC-Version has modes Cooling, Heating and Ventilation.
-The BHT-002-GA/GB/GC versions only differs in relays-wiring.
+| Family reported by the original projects | Profile |
+|---|---|
+| BHT-002, BHT-3000 / BTH-3000L, BHT-6000 (including GA, GB and GC Wi-Fi variants) | Heating |
+| BAC-002-ALW, BAC-1000-ALW | Heating, cooling and fan |
 
-### Difference between GA, GB and GC
+The firmware replaces the software on the ESP8266. The separate MCU determines which sensors, relays and modes are available. Relay activity may be inferred from temperatures unless the device provides wired feedback. Check your revision and its wiring before installation. [Hardware guide](Installation.md) · [How the two controllers connect](docs/images/how-it-works.png)
 
-* GA - Water-Heating
-  * Two Relays for opening and closing valve
-  * Only one Relay will be closed at the same time
-  * Closing Relay PIN 1 - PIN 3 (N or L)
-  * Opening Relay PIN 2 - PIN 3 (N or L)
-  * Product Spec says Max Power: 3 A
-* GB - Electric-Heating
-  * Connect Heating between PIN 1 and PIN 2
-  * Product Spec says Max Power: 16 A
-* GC - Water/Gas Boiler
-  * One Relay - potential free (dry contact)
-  * Relay on PIN 1 - PIN 2 (dry contacts)
-  * Product Spec says Max Power: 3 A
+## Get the firmware
 
-### Hardware Installation
+**[Download the latest release](https://github.com/titiviking/WThermostatBeca/releases/latest)**. Take `wthermostat-<version>.bin`, or `.bin.gz` if the installed firmware supports it, together with `SHA256SUMS`. You can also [build it yourself](#build-and-test).
 
-Here a description of how to install the hardware - indepentdent from Open Source WThermostat.
-**No special Hardware installation necessary for Upgrading to this firmware!**
+Labo releases do not contain the additions above. **Do not install one over 1.20.beta1-jrs or 1.20.titiviking**: it cannot read their settings layout.
 
-* see [Installation.md](Installation.md)
+## First installation and setup
 
-## Download binaries
+1. **Starting from stock firmware?** Identify the module, back up the original firmware and follow the method for your hardware. Serial flashing requires disconnecting mains power. Wireless conversion applies only to certain older stock versions. [First-flash guide](Flashing.md)
+2. Join the thermostat's setup network, normally `WThermostat-<chip-id>`, with AP key `12345678`. Open `http://192.168.4.1/` and enter your 2.4 GHz Wi-Fi settings.
+3. Find the thermostat's new IP address in your router. Open it in a browser and sign in as **`admin` with the Wi-Fi password you saved**. Select the thermostat profile, temperature precision and time zone. Check that the programs shown match the panel. [Configuration guide](Configuration.md)
 
-Pre-built binaries can be downloaded at [releases-page](https://github.com/fashberg/WThermostatBeca/releases).
+## Upgrade an existing thermostat
 
-## Software Installation
+1. Record your current firmware, network settings and controller profile. For a thermostat already running this fork with gzip support, take **`wthermostat-<version>.bin.gz`** and `SHA256SUMS` from the same [release](https://github.com/titiviking/WThermostatBeca/releases/latest). Use the raw `.bin` if the installed bootloader’s gzip support is unknown. Run `sha256sum --ignore-missing -c SHA256SUMS` and check that the image reports `OK`. A local build has no `SHA256SUMS`.
+2. Open **Firmware Update** in the device's web interface, compare the file size with **Maximum OTA upload** and upload the file as downloaded. Keep the thermostat powered through the reboot.
+3. Reopen the device, check the version on **Info**, then check the clock, stored programs and MQTT availability. Recognized legacy layouts migrate on a normal upgrade. AP fallback is enabled once on migration and subsequently follows your saved choice.
 
-:warning: **Nearly all devices are now shipped with a new Firmware which cannot be upgraded Over The Air with non-tuya-servers.**
- In this case you cannot longer use tuya-convert and you have to open the device for soldering or use a 3d-printed pogo-adapter.
+### Upgrade from 1.20.beta1-jrs or 1.20.titiviking
 
-You can install the firmware either
+1. **Check the MQTT server name.** If it starts with four digits, such as `2024nas.local`, do not upgrade: the old layout cannot be recognized and settings would be lost. IP addresses are safe.
+2. Write down all settings, including passwords, and keep the 1.20 `.bin`.
+3. Upload the raw **`.bin`** on the 1.20 firmware update page. **Never use the minimal image as a bridge here. It drops the thermostat settings.**
+4. Sign in as `admin` with your Wi-Fi password and compare the settings with your notes.
 
-* by using tuya-convert - no Hardware Modifications necessary
-* by soldering cables to the ESP-Modules using an ESP/Arduino-Programmer (3,3 Volt TTL)
-* by using OTA Upgrade on tasmota or other Open Source ESP Firmware
+Going back means installing the old `.bin` and entering all settings again, because 1.20 cannot read the migrated ones.
 
-Yoube video of converting to 1.14-fas with tuya-convert: <https://youtu.be/fqfghJqnK_8>
+### Size limits and recovery
 
-Follow instructions here: [Flashing.md](Flashing.md)
+For other installed versions, use the **minimal** image as a temporary bridge if the normal BIN is too large and the installed updater cannot use the compressed image. Upload the normal firmware immediately afterwards to restore thermostat communication, MQTT and the clock. The compressed and raw files install the same firmware. The upload limit applies to the file transferred. ELF/MAP symbols are for diagnosis. An interruption while the bootloader installs firmware can require serial recovery. [Get the firmware](#get-the-firmware) · [Flashing and recovery](Flashing.md)
 
-## Initial configuration
+<details>
+<summary>Command-line upload and recovery after a lost response</summary>
 
-* The devices becomes an Access Point
-* Connect to WiFi `Thermostat-xxxxxx` with Password `12345678`
-* Open `http://192.168.4.1` or wait for Captive Portal to be opened on Android
-* Configure your WiFi Settings
-* After initial setup, the device configuration is available at `http://<device_ip>/`
-* Configure device model, clock and other settings
-
-See [Configuration.md](Configuration.md) for a detailed explanation of the setup.
-
-## Upgrading
-
-You can Upgrade over the Air from other versions of WThermostatBeca on the Web-GUI.
-Please check all settings after Upgrade!
-
-If you upgrade from Klaus-Ahrenberg's version, please note:
-
-* Only WLAN settings are kept
-* If you get "Not Enough Space" you can use WThermostat_1.xx-fas-minial.bin as interim version.
-  * WLAN settings are kept
-  * no MQTT, no Beca-control, no Clock in -minimal
-  * Then Upgrade to normal version
-  * Not necessary when upgrading from fas to fas versions
-
-## Screenshots
-
-Main Screen:
-
-![setup_main](docs/images/Setup_Main.png)  
-
-Network Screen:
-
-![setup_network](docs/images/Setup_Network.png)  
-
-Schedule Screen:
-
-![setup_schedules](docs/images/Setup_Schedules.png)  
-
-Live WebLog Screen:
-
-![weblog_screen](docs/images/weblog.png)  
-
-## Integration in Home Assistant
-
-![homeassistant](docs/images/homeassistant.png)  ![hass_discovery](docs/images/hass_discovery.png)
-
-### Controlling BAC in HomeAssistant
-
-![homeassistant](docs/images/hass-bac.png)
-
-### HASS Autodiscovery
-
-WThermostatBeca supports optional HASS-Autodiscovery since Version 1.08-fas.
-You must enable it at Thermostat (settings network) and of course it must be enabled in your HASS configuration.yaml file:
-
-```yaml
-mqtt:
-  broker: <ip of broker>
-  discovery: true
-  discovery_prefix: homeassistant
-```
-
-#### Use a persistent MQTT-Broker
-
-You should use a persistent MQTT-Broker, keeping all retained messages during reboot/restart.
-HASS integrated MQTT broker is not persistent.
-Otherwise all autodiscovered messages are getting lost and you must reboot all devices, to send HASS autodiscover messages again!
-See: <https://www.home-assistant.io/docs/mqtt/discovery/>
-
-Example for users of mosquitto, file mosquitto.conf:
+From the repository root, substitute the thermostat address and the verified release file. The uploader prompts for the Wi-Fi password if administrator login is enabled.
 
 ```sh
-persistence true
-persistence_file mosquitto.db
-persistence_location /var/lib/mosquitto/
-autosave_interval 1800
-# The default if not set is to never expire persistent clients.
-persistent_client_expiration 24h
-
+python pio/espupload.py -u 192.0.2.10 -f wthermostat-1.28.6-titiviking.1.bin.gz --timeout 120
 ```
 
-See <https://mosquitto.org/man/mosquitto-conf-5.html> for more details.
+The uploader checks the 1 MiB DOUT image headers, length and Arduino firmware CRC before connecting. For gzip it also verifies that the file contains one complete member. Custom images without the matching layout or CRC are rejected. The current receiver checks the expanded size declared by gzip and waits for the complete HTTP request. It also checks the transfer digest supplied by the CLI. Older receivers may ignore this digest. A browser upload does not supply it. Keep verifying the release checksum before either method.
 
-### HASS Manual Configuration
+If a POST times out, is truncated or gets a server error, the CLI reports an uncertain outcome (exit status 2). It does not retry. Allow time for reboot and check the version, sketch size and uptime on **Info** before deciding whether another upload is needed. The settings journal cannot protect an interrupted firmware copy. The [ESP8266 bootloader](https://arduino-esp8266.readthedocs.io/en/latest/ota_updates/readme.html#update-process-memory-view) overwrites the running image during installation. A power cut at that point can require serial recovery.
 
-For manual Configuration here is an example for your configuration.yaml file:
+</details>
 
-**Heating:**
+## Local web interface
 
-```yaml
-climate:
-  - platform: mqtt
-    name: Room_Thermostat
-    availability_topic: "home/room/tele/LWT"
-    payload_available: "Online"
-    payload_not_available: "Offline"
-    action_topic: "home/room/stat/things/thermostat/properties"
-    action_template: "{{value_json.action}}"
-    temperature_command_topic: "home/room/cmnd/things/thermostat/properties/targetTemperature"
-    temperature_state_topic: "home/room/stat/things/thermostat/properties"
-    temperature_state_template: "{{value_json.targetTemperature}}"
-    current_temperature_topic: "home/room/stat/things/thermostat/properties"
-    current_temperature_template: "{{value_json.temperature}}"
-    away_mode_command_topic: "home/room/cmnd/things/thermostat/properties/ecoMode"
-    away_mode_state_topic: "home/room/stat/things/thermostat/properties"
-    away_mode_state_template: "{{value_json.ecoMode}}"
-    mode_command_topic: "home/room/cmnd/things/thermostat/properties/mode"
-    mode_state_topic: "home/room/stat/things/thermostat/properties"
-    mode_state_template: "{{value_json.mode}}"
-    payload_on: true
-    payload_off: false
-    modes: [ "heat", "auto", "off" ]
-    min_temp: 5
-    max_temp: 35
-    temp_step: 0.5
-    precision: 0.5
-```
+Open `/config` on the thermostat. Drag the dial and release to send a target, or use **−** and **+** and press **Set target**. **Resume schedule at next period** makes a manual hold temporary while the thermostat is on and outside ECO. **Weekly schedule** opens the next period. The device serves all scripts and styles locally. The forms still work without JavaScript.
 
-**Air Conditioning:**
+**[Browse desktop and mobile screenshots](docs/interface.md)** · [Home controls](Configuration.md#home-controls) · [Weekly schedule](Configuration.md#weekly-schedule)
 
-The BAC-002/BAC-1000 does not support auto mode. The Device (MCU) can not switch automatically between heating, cooling or fan mode.
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/images/interface/home-mobile.webp">
+  <img src="docs/images/interface/home.webp" width="696" alt="Heating from 18.5 °C toward 20 °C in manual mode, with a scheduled 17 °C at 14:00">
+</picture>
 
-To Switch between Automatic Scheduling and Manual Mode we use 'holdState' with the following mode: 'scheduler' and 'manual', combined with mode 'eco'.
-If you choose 'None' it disables 'eco' and device jumps back to last mode (scheduler/manual).
-Do not use away_mode_ combined with holdState.
+<details>
+<summary>Weekly schedule on desktop and mobile</summary>
 
-```yaml
-climate:
-  - platform: mqtt
-    name: Bedroom AC Control
-    availability_topic: "home/bedroom/tele/LWT"
-    payload_available: "Online"
-    payload_not_available: "Offline"
-    action_topic: "home/bedroom/stat/things/thermostat/properties"
-    action_template: "{{value_json.action}}"
-    temperature_command_topic: "home/bedroom/cmnd/things/thermostat/properties/targetTemperature"
-    temperature_state_topic: "home/bedroom/stat/things/thermostat/properties"
-    temperature_state_template: "{{value_json.targetTemperature}}"
-    current_temperature_topic: "home/bedroom/stat/things/thermostat/properties"
-    current_temperature_template: "{{value_json.temperature}}"
-    mode_command_topic: "home/bedroom/cmnd/things/thermostat/properties/mode"
-    mode_state_topic: "home/bedroom/stat/things/thermostat/properties"
-    mode_state_template: "{{value_json.mode}}"
-    fan_mode_command_topic: "home/bedroom/cmnd/things/thermostat/properties/fanMode"
-    fan_mode_state_topic: "home/bedroom/stat/things/thermostat/properties"
-    fan_mode_state_template: "{{value_json.fanMode}}"
-    hold_command_topic: "home/bedroom/cmnd/things/thermostat/properties/holdState"
-    hold_state_topic: "home/bedroom/stat/things/thermostat/properties"
-    hold_state_template: "{{value_json.holdState}}"
-    hold_modes: [ "scheduler", "manual","eco" ]
-    payload_on: true
-    payload_off: false
-    modes: [ "heat", "cool", "fan_only", "off" ]
-    min_temp: 16
-    max_temp: 32
-    temp_step: 1
-    precision: 0.5
-```
+<picture>
+  <source media="(max-width: 640px)" srcset="docs/images/interface/schedules-mobile.webp">
+  <img src="docs/images/interface/schedules.webp" width="696" alt="Example weekday program with six time slots and a choice of where to copy them">
+</picture>
 
-If you have several thermostats you can anchor some settings while defining the first device and refer later. Example:
+</details>
 
-```yaml
-climate:
-- platform: mqtt
-  name: Wohnzimmer_Thermostat
-  availability_topic: "home/wohnzimmer/tele/LWT"
-  action_topic: "home/wohnzimmer/stat/things/thermostat/properties"
-  temperature_command_topic: "home/wohnzimmer/cmnd/things/thermostat/properties/targetTemperature"
-  temperature_state_topic: "home/wohnzimmer/stat/things/thermostat/properties"
-  current_temperature_topic: "home/wohnzimmer/stat/things/thermostat/properties"
-  away_mode_command_topic: "home/wohnzimmer/cmnd/things/thermostat/properties/ecoMode"
-  away_mode_state_topic: "home/wohnzimmer/stat/things/thermostat/properties"
-  mode_command_topic: "home/wohnzimmer/cmnd/things/thermostat/properties/mode"
-  mode_state_topic: "home/wohnzimmer/stat/things/thermostat/properties"
-  <<: &commonbeca
-    payload_available: "Online"
-    payload_not_available: "Offline"
-    action_template: "{{value_json.action}}"
-    temperature_state_template: "{{value_json.targetTemperature}}"
-    current_temperature_template: "{{value_json.temperature}}"
-    mode_state_template: "{{value_json.mode}}"
-    away_mode_state_template: "{{value_json.ecoMode}}"
-    payload_on: true
-    payload_off: false
-    modes: [ "heat", "auto", "off" ]
-    min_temp: 5
-    max_temp: 35
-    temp_step: 0.5
-    precision: 0.5
-- platform: mqtt
-  name: Flur_Thermostat
-  availability_topic: "home/flur/tele/LWT"
-  action_topic: "home/flur/stat/things/thermostat/properties"
-  temperature_command_topic: "home/flur/cmnd/things/thermostat/properties/targetTemperature"
-  temperature_state_topic: "home/flur/stat/things/thermostat/properties"
-  current_temperature_topic: "home/flur/stat/things/thermostat/properties"
-  away_mode_command_topic: "home/flur/cmnd/things/thermostat/properties/ecoMode"
-  away_mode_state_topic: "home/flur/stat/things/thermostat/properties"
-  mode_command_topic: "home/flur/cmnd/things/thermostat/properties/mode"
-  mode_state_topic: "home/flur/stat/things/thermostat/properties"
-  <<: *commonbeca
-- platform: mqtt
-  name: WC_Thermostat
-  availability_topic: "home/wc/tele/LWT"
-  action_topic: "home/wc/stat/things/thermostat/properties"
-  temperature_command_topic: "home/wc/cmnd/things/thermostat/properties/targetTemperature"
-  temperature_state_topic: "home/wc/stat/things/thermostat/properties"
-  current_temperature_topic: "home/wc/stat/things/thermostat/properties"
-  away_mode_command_topic: "home/wc/cmnd/things/thermostat/properties/ecoMode"
-  away_mode_state_topic: "home/wc/stat/things/thermostat/properties"
-  mode_command_topic: "home/wc/cmnd/things/thermostat/properties/mode"
-  mode_state_topic: "home/wc/stat/things/thermostat/properties"
-  <<: *commonbeca
-```
+## Temperature calibration
 
-See <https://www.home-assistant.io/integrations/climate.mqtt/> for more information.
+Use this if the thermostat's reading differs from a thermometer you trust. The offset is added to the measured room temperature. If the panel shows 17.0 °C and the room is 16.5 °C, enter **−0.5**.
 
-## Integration in WebThings
+- Open **Temperature calibration** on the thermostat, use **Temperature offset** in Home Assistant or publish `temperatureOffset` over MQTT. It takes effect without a restart.
+- Your targets and weekly schedule keep their values. The panel receives them corrected.
+- **The panel's own display stays uncorrected.** With −0.5 °C it shows 0.5 °C more than the browser and Home Assistant, for both the room and the target.
+- Remote panel targets stay within 5–35 °C on a BHT. With +2 °C the lowest target you can set is therefore 7 °C.
+- The floor probe and the ECO target are not corrected.
 
-Since version 0.96 this firmware supports Mozilla WebThings directly. With webthings you can control the thermostat via the Gateway - inside and also outside of your home network. No clunky VPN, dynDNS solutions needed to access your home devices. I recommend to run the gateway in parallel to an MQTT server and for example Node-Red. Via MQTT you can control the thermostat completely and logic can be done by Node-Red. WebThings is used for outside control of main parameters.  
-Add the device to the gateway via '+' icon. After that you have the new nice and shiny icon in the dashboard:  
-![webthing_icon](docs/images/Webthing_Icon.png)  
-The icon shows the actual temperature and heating state.
+[Calibration details and refused changes](Configuration.md#temperature-calibration)
 
-There is also a detailed view available:
+## Home Assistant
 
-![webthing](docs/images/Webthing_Complete.png)  
+1. Connect the thermostat and Home Assistant's MQTT integration to the same broker.
+2. Enable MQTT and Home Assistant discovery in **Network Configuration**. Use discovery prefix `homeassistant` and Birth topic `homeassistant/status` with payload `online`.
+3. Open **Settings → Devices & services → MQTT**. BHT heating profiles offer `off`, `heat` and `auto`. BAC profiles offer `off`, `heat`, `cool` and `fan_only`, with scheduling exposed as a preset. Both profiles expose the keypad lock and the temperature offset. BHT adds floor temperature when the external probe is enabled. [MQTT integration](https://www.home-assistant.io/integrations/mqtt/) · [Device configuration](Configuration.md)
 
-## Device-Functions
+A BHT without a floor probe has **seven enabled entities** by default. They are the thermostat, room temperature, temperature offset, keypad lock, **Resume schedule at next period**, Wi-Fi signal and IP address. Three opt-in diagnostics show MCU connection, ESP reset reason and free heap. Check [availability and MQTT messages](Configuration.md#home-assistant-entities-and-messages) if the network is up but the thermostat is unavailable.
 
-### Json structures
+## Administration and security
 
-The software provides different messages:
+Administration, firmware updates and live logs use HTTP Digest by default. WebThings GET requests are public on the LAN. Disabling administrator login lets anyone who can reach the device change settings or firmware. Use the device on a trusted network. MQTT uses its own broker credentials.
 
-1. Thermostat State report (JSON)
-2. Schedules (JSON)
-3. Device (at start of device to let you know the topics and ip)
-4. Logs (Plain)
+Wi-Fi accepts 8–63 password bytes or a 64-digit hexadecimal key. Hostnames and MQTT usernames support 32 bytes, MQTT passwords and base topics 64 bytes. Keep the saved-password boxes checked when changing other settings. Before downgrading, record your configuration and shorten any values the older firmware cannot store. An older build may read an earlier snapshot and use earlier credentials. [Login, saving and physical access recovery](Configuration.md#login-wi-fi-passwords-and-recovery)
 
-#### 1. Thermostat State report
+## Optional BSSID lock and recovery
 
-**MQTT:** State report is provided every 5 minutes, at change of a parameter or at request via message with empty payload to `<your_topic>/cmnd/things/thermostat/properties` , reports are sent to `<your_topic>/stat/things/thermostat/properties`.
-The state report is sent with MQTT-retain-flag enabled.
+Use a BSSID lock if two access points share a name and the thermostat should always choose one. With AP fallback enabled, two continuous minutes without Wi-Fi or a reachable configured static gateway open a recovery AP while the thermostat keeps reconnecting. A BSSID lock also enables offline recovery. The automatic AP keeps administrator authentication enabled.
 
-**WebThings:** State report can be requested by: `http://<device_ip>/things/thermostat/properties`  
+The normal recovery address is `192.168.4.1`. An overlapping station subnet selects `172.31.255.1` or `10.255.255.1`. Opening Network Configuration on the recovery AP refreshes the five-minute window. If you forget the administrator password, the **physical Wi-Fi setup gesture** on a supported controller opens a separate five-minute local recovery window. [Recovery instructions](Configuration.md#login-wi-fi-passwords-and-recovery)
 
-```json
-{
-  "idx":"thermostat_beca",
-  "ip":"192.168.0.xxx",
-  "firmware":"x.xx",
-  "temperature":21.5,
-  "targetTemperature":23,
-  "deviceOn":true,
-  "schedulesMode":"off|auto",
-  "holdMode":"manual|scheduler|eco", // Special Mode for BAC-002 for HASS integration
-  "ecoMode":false,
-  "locked":false,
-  "state":"off|heating", //only_available, if hardware is modified
-  "floorTemperature":20, //only_BHT-002-GxLW
-  "fanMode":"auto|low|medium|high", //only_BAC-002-ALW
-  "systemMode":"cool|heat|fan_only", //only_BAC-002-ALW
-  "mode":"off|auto|heat", // BHT-002: combined Mode for better home assistant support.
-  "mode":"off|heat|cool|fan_only", // BAC-002-ALW
-  "action":"off|idle|heating|cooling|fan" // read only current action, idle only available if hardware is modified, cooling/fan only BAC-002
-}
-```
+## MQTT and WebThings API
 
-#### 2. Schedules
+<details>
+<summary>Topics, HTTP endpoints and schedule examples</summary>
 
-**MQTT:** Request actual schedules via message with empty payload to `<your_topic>/cmnd/things/thermostat/schedules`, answers are reported to to `<your_topic>/stat/things/thermostat/schedules`
+Replace `<base>` with the configured MQTT base topic. Publish **without retention**. The device ignores command packets marked `RETAIN` when subscribing. A broker can still deliver a live retained publish with that flag cleared. An empty command payload requests the current value. Wait for the state after the panel responds.
 
-**WebThings:** State report can be requested by: `http://<device_ip>/things/thermostat/schedules`
+| Topic below `<base>` | Purpose |
+|---|---|
+| `stat/things/thermostat/properties` | Confirmed state. `actionSource` identifies wired feedback (`gpio`) or calculated activity (`estimate`) |
+| `stat/things/network/properties` | Network status, `resetReason` and `freeHeap` in bytes |
+| `cmnd/things/thermostat/properties` | Request state or send a JSON object of writable properties |
+| `cmnd/things/thermostat/properties/<property>` | Read one property with an empty payload, or set a writable property |
+| `stat/things/thermostat/properties/<property>` | Single-property value. Direct requests also receive the legacy reply at `stat/things/thermostat/<property>` |
+| `stat/things/thermostat/schedules`, `cmnd/things/thermostat/schedules` | Receive, request or update programs |
+| `tele/LWT`, `tele/mcu` | MQTT connection and controller availability |
+| `tele/log` | Diagnostic messages when enabled |
 
-```json
-{
-  "w1h":"06:00",
-  "w1t":20,
-  "w2h":"08:00",
-  "w2t":15,
-  ...
-  "w6h":"22:00",
-  "w6t":15,
-  "a1h":"06:00",
-  ...
-  "a6t":15,
-  "u1h":"06:00",
-  ...
-  "u6t":15
-}
-```
+Publish an empty payload to `home/room/cmnd/things/thermostat/properties` and subscribe to `home/room/stat/things/thermostat/properties`. A command such as `{"targetTemperature":22.0}` selects a manual target. In ECO the target is read-only. Reported values can be `null` when the target or sensor reading is unavailable.
 
-#### 3. Device Report
+The device checks the entire JSON object before calling a setter. Repeated keys, unknown or read-only fields and conflicting instructions are rejected. For example, on BHT, `{"mode":"auto","targetTemperature":21}` asks both to follow the schedule and to set a manual hold. Send the one you intend. To leave ECO and set a manual target in one request, use `{"ecoMode":false,"targetTemperature":21}`. Field order has no effect on that choice.
 
-**MQTT:** At start of device to let you know the topics and ip to `devices/thermostat`  
+`{"temperatureOffset":-0.5}` sets the calibration. Send it on its own: combined with a climate or keypad lock command the whole object is rejected.
 
-**WebThings:** n.a.
+Validation cannot make a sequence of UART commands atomic. A lost reply triggers a state query, never a repeated control command. Check the reported values after an interruption.
 
-```json
-{
-  "url":"http://192.168.0.xxx/things/thermostat",
-  "ip":"192.168.0.xxx",
-  "topic":"thermostat_beca/things/thermostat"
-}
-```
+Schedule groups `w`, `a` and `u` each contain six periods. A partial update such as `{"w1h":"06:00","w1t":20.0}` changes one entry. Times must stay in order. A final period at `00:00` carries through midnight to the next day's first period. Programs become available after the controller reports them.
 
-#### 4. Logs
+Read `GET /things/thermostat` to discover properties and ranges for your profile. Use `GET /things/thermostat/properties` or `GET /things/thermostat/schedules` for current values. HTTP 503 can indicate a pending controller read. Writable properties accept PUT with Digest authentication when login is enabled. HTTP 400 rejects an invalid object. HTTP 202 indicates that controller confirmation is pending. Read the state again before issuing another command.
 
-If logging is enabled (webgui/mqtt) you will see messages like:
+</details>
+
+## Build and test
+
+<details>
+<summary>Build the firmware locally or run the regression suite</summary>
+
+The validated host is Linux x86_64 with Python 3.14, g++ with 32-bit multilib, and Node.js for browser-script checks. The repository includes WAdapter and pins the ESP8266 toolchain and networking libraries.
 
 ```sh
-<your_topic>/tele/log trace: sending heartBeatCommand
-<your_topic>/tele/log trace: commandCharsToSerial: 55 aa 00 00 00 00
-```
-
-#### 5. Last Will & Testament
-
-**WebThings:** n.a.
-**MQTT:** The retained message at topic '<your_topic>/tele/LWT' is set to the value "Online" if the devices comes up and your MQTT-Broker is requested to set to "Offline" as last will when device goes down.
-
-### Modifying parameters via MQTT
-
-Send a json with changed parameters to `<your_topic>/cmnd/things/thermostat/properties`.  
-Send a json with changed schedules to `<your_topic>/cmnd/things/thermostat/schedules`.
-You also can change single values by sending the value to `<your_topic>/cmnd/things/thermostat/properties/parameterName`.
-
-Examples:
-
-```sh
-# set device on
-mosquitto_pub -h mqtt -t home/test/cmnd/things/thermostat/properties/deviceOn  -m "true"
-
-# set device to heating
-mosquitto_pub -h mqtt -t home/test/cmnd/things/thermostat/properties/mode  -m "heat"
-
-# set target temperature
-mosquitto_pub -h mqtt -t home/test/cmnd/things/thermostat/properties/targetTemperature  -m "23.5"
-
-# set target temperature (json)
-mosquitto_pub -h mqtt -t home/test/cmnd/things/thermostat/properties -m '{"targetTemperature":23.00}'
-
-# set target temperature and mode (json)
-mosquitto_pub -h mqtt -t home/test/cmnd/things/thermostat/properties -m '{"targetTemperature":22.00,"mode":heat}'
-
-# set device to auto (target temperature controlled by MCU-Scheduler)
-mosquitto_pub -h mqtt -t home/test/cmnd/things/thermostat/properties/mode -m "auto"
-
-# just request properties
-mosquitto_pub -h mqtt  -t home/test/cmnd/things/thermostat/properties -n
-
-# request properties and show answer directly
-mosquitto_rr -h mqtt -t home/test/cmnd/things/thermostat/properties  -n -e home/test/stat/things/thermostat/properties
-
-
-# Change Schedules (here: weekday schedules)
-mosquitto_pub -h mqtt -t home/test/cmnd/things/thermostat/schedules -m \
-'{"w1h":"06:00","w1t":20.00,"w2h":"08:00","w2t":15.00,"w3h":"11:30","w3t":15.00,"w4h":"13:30","w4t":15.00,"w5h":"17:00","w5t":23.00,"w6h":"23:00","w6t":15.00}'
-
-# disable MQTT logging
-mosquitto_pub -h mqtt -t home/test/cmnd/things/logging/properties/logLevel -m "silent"
-
-# set to level trace (available: silent|fatal|error|warning|notice|trace|verbose)
-mosquitto_pub -h mqtt -t home/test/cmnd/things/logging/properties/logLevel -m "trace"
-
-# show logs
-mosquitto_sub -h mqtt -v -t "home/test/tele/log/#"
-
-# send MCU command by MQTT
-mosquitto_pub -t "home/test/cmnd/things/thermostat/mcucommand" -m "55 aa 00 1c 00 08 01 14 09 0c 10 30 0f 06"
-
-```
-
-## How it works
-
-### Hardware and serial communication
-
-The Hardware itself has two Microcontrollers:
-
-* **The MCU, the Main Controlling Unit.**
-  * The software on the MCU gets not upgraded with WThermostat, so no changes are possible here!
-  * It controls Temperature, Display, the Relay, Scheduling, has RTC, etc.
-  * Sonix SN8F57083 8 bit Microcontroller
-* **The ESP8266-based Tuya-WiFi-Module.**
-  * ___The Software of ESP can be flashed with this Open Source WThermostat___
-  * There is a serial connection between MCU and ESP. Via this connection we can control the MCU
-  * Only the WiFi-Versions of thermostats have the ESP-Module.
-
-Both devices are communication using a binary serial protocol, called "MCU protocol". See [Tuya Cloud Universal Serial Port Access Protocol_Tuya Smart_Docs.pdf](./docs/Tuya%20Cloud%20Universal%20Serial%20Port%20Access%20Protocol_Tuya%20Smart_Docs.pdf")
-
-Because ESP8266 runs with 3.3 Volt and Sonix MCU runs with 5.0 Volt the Serial-TTL-Level gets shifted with transistors.
-
-![HowItWorks](docs/images/how-it-works.png)
-
-### Can you add xxx as a feature
-
-I have been often asked if I can implement a specific feature.
-Often the answer is: Because all internal routines (reading temperature, controlling the relay, reading the buttons, controlling the display) are controlled by MCU, which still runs proprietary closed source software, the behavior cannot be changed!
-
-## Don't like it or it doesn't work
-
-Flash the original firmware (see installation). Write me a message with your exact model and which parameter was not correct. Maybe your MQTT-server received some unknown messages - this would be also helpful for me. Again: I have tested this only with model BHT-002-GBLW. If you have another device, don't expect that this is working directly.
-
-## Build this firmware from source
-
-For building from sources and coding i suggest VS Code and PlatformIO. You can also use Gitpod.
-
-### Visual Studio Code: Install and Prepare to build
-
-* Install [Visual Studio Code](]https://code.visualstudio.com/) and [PlatformIO](https://platformio.org/).
-* Type:
-
-```sh
-git clone https://github.com/fashberg/WThermostatBeca
+git clone https://github.com/titiviking/WThermostatBeca.git
 cd WThermostatBeca
-# download dependant library WAdapter
-git submodule init
-git submodule update
+python3.14 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-native-test.txt
+npm ci --prefix ui --ignore-scripts
+pio pkg install -e wthermostat
+CXX="g++ -m32" python -m pytest -n auto --maxprocesses=4 --dist=loadfile -q tests
+pio run -e wthermostat -e wthermostat-minimal -e wthermostat-debug
+python pio/firmware_budget.py
+python pio/check.py
 ```
 
-* Open the folder 'WThermostatBeca' in VS Code
-* Go to PlatformIO Icon
-* Click Build
-  * Binary Firmware can be found in build_output\firmware\wthermostat-1.xx-fas.bin (or -debug or -minimal)
+The standard and minimal builds produce raw `.bin` and compressed `.bin.gz` files in `build_output/firmware/`. The matching symbols and map are in `build_output/map/`. The build checks the ELF for guarded initializers in flash before staging those files. The budget check reports raw sketch size, static RAM, IRAM and the next OTA capacity. JavaScript and styles are packed locally at build time. The debug build sends UART logs and is intended for development boards.
 
-All dependant arduino-libraries (DNSServer, EEPROM (for esp8266), ESP8266HTTPClient, ESP8266mDNS, AsyncWebServer, ESP8266WiFi, Hash, NTPClient, Time.) will be downloaded automatically (defined in platform.ini) and the necessary WAdapter library from <https://github.com/fashberg/WAdapter> (git submodule).
+For a private build, set `appversion` under `[common]` in your local `platformio_override.ini`. Use a distinct version and keep the previous verified image. Run `python pio/analyze.py` for extended analysis. The [test guide](tests/README.md) covers browser checks, Home Assistant with a private Mosquitto instance, fault injection, UART replay and on-device limitations. [Build workflow](.github/workflows/build.yml) · [Dependency provenance](lib/WAdapter/UPSTREAM.md)
 
-### Cloud Development using Gitpod
+</details>
 
-You can open and compile this Project on Gitpod. You need a GitHub account, 50 hours are free per month - don't forget to stop the workspace.
+## Reporting a problem
 
-Just click
+Include the firmware version, thermostat model, Wi-Fi module, selected profile and what you observed on the panel, web interface or MQTT. Remove credentials from logs and screenshots.
 
-[![Open in Gitpod](https://gitpod.io/button/open-in-gitpod.svg)](https://gitpod.io/#https://github.com/fashberg/WThermostatBeca)
+This fork has no issue tracker. Report a problem to [WThermostat-Labo](https://github.com/labodj/WThermostatBeca-labo/issues) only if it also occurs with the unmodified Labo firmware. Calibration and the 1.20 settings migration exist only here.
 
-The fist build starts automatically.
-You can download the firmware by right-clicking in the Project-Explorer the file located at build_output/firmware/wthermostat-1.xx-fas.bin and then choose Download.
+## Credits
 
-### Some commands
-
-* Build normal firmware:
-``platformio run -e wthermostat``
-* Build all firmwares:
-``platformio run``
-* Get latest version and dependant libraries.
-``git pull ; git pull --recurse-submodules``
-* Upgrade PlatformIO:
-``platformio upgrade --dev ; platformio update``
-
-### Special Build Versions
-
-* -Minimal environment: minimal version without thermostat, MQTT or WebThings support. Use only for intermediate Updating
-* -Debug environment: DO NOT FLASH TO THERMOSTAT. There is debugging output to serial interface which will confuse MCU
-  * Upload to USB-Connected development ESP8266 board (Node MCU or Wemos D1 Mini pro)
+[Klaus Ahrenberg](https://github.com/klausahrenberg/WThermostatBeca) wrote the original firmware, [fashberg](https://github.com/fashberg/WThermostatBeca) extended it and [labodj](https://github.com/labodj/WThermostatBeca-labo) maintains WThermostat-Labo, the base of this fork. The calibration idea comes from EECSB and the mDNS name from gabrielemur and GianlucaCollot.

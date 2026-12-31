@@ -8,9 +8,12 @@ const char* ATTYPE_LEVEL PROGMEM = "LevelProperty";
 class WLevelProperty: public WProperty {
 public:
 	WLevelProperty(const char* id, const char* title, double minimum, double maximum)
-	: WProperty(id, title, DOUBLE) {
+        : WLevelProperty(id, title, WMinimum<double>(minimum), maximum) {}
+
+    WLevelProperty(const char* id, const char* title, WMinimum<double> minimum, double maximum)
+        : WProperty(id, title, DOUBLE) {
 		this->atType = ATTYPE_LEVEL;
-		this->minimum = minimum;
+		this->minimum = minimum.value;
 		this->maximum = maximum;
 	}
 
@@ -30,10 +33,14 @@ public:
 		this->maximum = maximum;
 	}
 
-	void toJsonStructureAdditionalParameters(WJson* json) {
+	void toJsonStructureAdditionalParameters(WJson* json) override {
 		json->propertyDouble(STR_MINIMUM, this->getMinimum());
 		json->propertyDouble(STR_MAXIMUM, this->getMaximum());
 	}
+
+    bool isValidValue(const String& value) override {
+        return WProperty::isValidValue(value) && value.toDouble() >= minimum && value.toDouble() <= maximum;
+    }
 
 protected:
 

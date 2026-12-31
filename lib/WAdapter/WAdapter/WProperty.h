@@ -1,8 +1,14 @@
 #ifndef W_PROPERTY_H
 #define W_PROPERTY_H
 
+#include "WArguments.h"
+#include <utility>
 #include <Arduino.h>
 #include "WJson.h"
+#include "WJsonEncoding.h"
+#include <cerrno>
+#include <cmath>
+#include <climits>
 
 
 const char* STR_MINIMUM PROGMEM = "minimum";
@@ -25,11 +31,11 @@ const char* STRPROP_HREF PROGMEM = "href";
 const char* STRPROP_PROPERTIES PROGMEM = "properties";
 const char* STRPROP_URI_SEP PROGMEM = "/";
 
-enum WPropertyType {
+enum WPropertyType : uint8_t {
 	BOOLEAN, DOUBLE, INTEGER, LONG, UNSIGNED_LONG, BYTE, STRING
 };
 
-enum WPropertyVisibility {
+enum WPropertyVisibility : uint8_t {
 	ALL, NONE, MQTT, WEBTHING
 };
 
@@ -51,7 +57,7 @@ public:
 	}
 	~WConstStringProperty() {
 	}
-	const char* c_str() {
+	const char* c_str() const {
 		return value;
 	}
 
@@ -62,6 +68,8 @@ public:
 
 class WProperty {
 public:
+	WProperty(const WProperty&) = delete;
+	WProperty& operator=(const WProperty&) = delete;
 	typedef std::function<void(WProperty* property)> TOnPropertyChange;
 
 	WProperty(const char* id, const char* title, WPropertyType type) {
@@ -73,33 +81,31 @@ public:
 	}
 
 	virtual ~WProperty() {
-		delete this->id;
-		delete this->title;
-		if (this->unit) {
-			delete this->unit;
-		}
-		if (this->atType) {
-			delete this->atType;
-		}
-		if(this->value.string) {
+		// Metadata points to shared string literals, only the value is owned.
+		if (type == STRING) {
 		    delete[] this->value.string;
+		}
+		while (firstEnum) {
+			WConstStringProperty* item = firstEnum;
+			firstEnum = item->next;
+			delete item;
 		}
 	}
 
 	void setOnValueRequest(TOnPropertyChange onValueRequest) {
-		this->onValueRequest = onValueRequest;
+		this->onValueRequest = std::move(onValueRequest);
 	}
 
 	void setOnChange(TOnPropertyChange onChange) {
-		this->onChange = onChange;
+		this->onChange = std::move(onChange);
 	}
 
 	void setDeviceNotification(TOnPropertyChange deviceNotification) {
-		this->deviceNotification = deviceNotification;
+		this->deviceNotification = std::move(deviceNotification);
 	}
 
 	void setSettingsNotification(TOnPropertyChange settingsNotification) {
-		this->settingsNotification = settingsNotification;
+		this->settingsNotification = std::move(settingsNotification);
 	}
 
 	const char* getId() {
@@ -119,17 +125,9 @@ public:
 		return length;
 	}
 
-	void setType(WPropertyType type) {
-		this->type = type;
-	}
-
 	const char* getAtType() {
 		return atType;
 	}
-
-	/*void setAtType(String atType) {
-		this->atType = atType;
-	}*/
 
 	bool isNull() {
 		return (this->valueNull);
@@ -162,8 +160,52 @@ public:
 		this->changed = true;
 	}
 
-	virtual bool parse(String value) {
-		if ((!isReadOnly()) && (value != nullptr)) {
+#ifndef MINIMAL
+    // Keep an explicit MQTT request until both reply topics have been sent.
+    bool hasMqttReply() const { return mqttReplyPending; }
+    void setMqttReplyPending(bool pending) { mqttReplyPending = pending; }
+#endif
+
+	virtual bool canParse(const String& text) {
+        return !isReadOnly() && isValidValue(text);
+    }
+
+    // Value validation is independent of callbacks changing writability mid-command.
+    virtual bool isValidValue(const String& text) {
+        // All setters below consume C strings. Never validate just a command prefix.
+        if (!text.c_str() || strlen(text.c_str()) != text.length()) return false;
+		if (type == STRING) {
+			if (text.length() > length) return false;
+			if (!firstEnum) return true;
+			for (WConstStringProperty* item = firstEnum; item; item = item->next)
+				if (text.equals(item->c_str())) return true;
+			return false;
+		}
+		if (type == BOOLEAN) return text.equalsIgnoreCase(STRPROP_TRUE) || text.equalsIgnoreCase(STRPROP_FALSE);
+		if (!text.length()) return false;
+		char* end;
+		errno = 0;
+		if (type == DOUBLE) {
+			const double number = strtod(text.c_str(), &end);
+			return !errno && *end == 0 && end != text.c_str() && std::isfinite(number) &&
+				(multipleOf <= 0 || fabs(number / multipleOf - round(number / multipleOf)) < 0.001);
+		}
+		if (type == UNSIGNED_LONG) {
+			const char* first = text.c_str();
+            while (isspace(static_cast<unsigned char>(*first))) ++first;
+            if (*first == '-') return false;
+			const unsigned long number = strtoul(text.c_str(), &end, 10);
+			return !errno && *end == 0 && end != text.c_str() && number <= UINT32_MAX;
+		}
+		const long number = strtol(text.c_str(), &end, 10);
+		if (errno || *end || end == text.c_str()) return false;
+		if (type == BYTE) return number >= 0 && number <= 255;
+		if (type == INTEGER) return number >= -32768 && number <= 32767;
+		return type == LONG && number >= INT32_MIN && number <= INT32_MAX;
+	}
+
+	virtual bool parse(const String& value) {
+		if (canParse(value)) {
 			switch (getType()) {
 				case BOOLEAN: {
 					setBoolean(value.equalsIgnoreCase(STRPROP_TRUE));
@@ -174,7 +216,7 @@ public:
 					return true;
 				}
 				case INTEGER: {
-					setInteger(value.toInt());
+					setInteger(static_cast<int>(value.toInt()));
 					return true;
 				}
 				case LONG: {
@@ -182,14 +224,17 @@ public:
 					return true;
 				}
 				case UNSIGNED_LONG: {
-					setUnsignedLong(value.toInt());
+					setUnsignedLong(strtoul(value.c_str(), nullptr, 10));
 					return true;
 				}
 				case BYTE: {
-					setByte(value.toInt());
+                    setByte(static_cast<byte>(value.toInt())); // canParse checked 0..255.
 					return true;
 				}
 				case STRING: {
+                // Refresh derived values (notably the MCU preset) before
+                // comparing. A stale match would silently drop a command.
+                requestValue();
 					setString(value.c_str());
 					return true;
 				}
@@ -200,6 +245,7 @@ public:
 	}
 
 	bool getBoolean() {
+		if (type != BOOLEAN) return false;
 		requestValue();
 		return (!this->valueNull ? this->value.asBoolean : false);
 	}
@@ -225,13 +271,18 @@ public:
 	}
 
 	double getDouble() {
+		if (type != DOUBLE) return 0.0;
 		requestValue();
 		return (!this->valueNull ? this->value.asDouble : 0.0);
 	}
 
 	static bool isEqual(double a, double b, double precision) {
+        return isEqualWithin(a, b, WTolerance(precision));
+    }
+
+    static bool isEqualWithin(double a, double b, WTolerance precision) {
         double diff = a - b;
-        return ((diff < precision) && (-diff < precision));
+        return ((diff < precision.value) && (-diff < precision.value));
     }
 
 	void setDouble(double newValue) {
@@ -248,10 +299,11 @@ public:
 	}
 
 	bool equalsDouble(double number) {
-		return ((!this->valueNull) && (isEqual(this->value.asDouble, number, 0.01)));
+		return (type == DOUBLE && !this->valueNull && (isEqual(this->value.asDouble, number, 0.01)));
 	}
 
 	int getInteger() {
+		if (type != INTEGER) return 0;
 		requestValue();
 		return (!this->valueNull ? this->value.asInteger : 0);
 	}
@@ -270,6 +322,7 @@ public:
 	}
 
 	long getLong() {
+		if (type != LONG) return 0;
 		requestValue();
 		return (!this->valueNull ? this->value.asLong : 0);
 	}
@@ -288,6 +341,7 @@ public:
 	}
 
 	unsigned long getUnsignedLong() {
+		if (type != UNSIGNED_LONG) return 0;
 		requestValue();
 		return (!this->valueNull ? this->value.asUnsignedLong : 0);
 	}
@@ -306,22 +360,23 @@ public:
 	}
 
 	bool equalsInteger(int number) {
-		return ((!this->valueNull) && (this->value.asInteger == number));
+		return (type == INTEGER && !this->valueNull && (this->value.asInteger == number));
 	}
 
 	bool equalsLong(long number) {
-		return ((!this->valueNull) && (this->value.asLong == number));
+		return (type == LONG && !this->valueNull && (this->value.asLong == number));
 	}
 
 	bool equalsString(const char* toCompare) {
-		return ((!this->valueNull) && (strcmp(this->value.string, toCompare) == 0));
+		return type == STRING && !valueNull && toCompare && strcmp(value.string, toCompare) == 0;
 	}
 
 	bool equalsUnsignedLong(unsigned long number) {
-		return ((!this->valueNull) && (this->value.asUnsignedLong == number));
+		return (type == UNSIGNED_LONG && !this->valueNull && (this->value.asUnsignedLong == number));
 	}
 
 	byte getByte() {
+		if (type != BYTE) return 0;
 		requestValue();
 		return (!this->valueNull ? this->value.asByte : 0x00);
 	}
@@ -340,10 +395,11 @@ public:
 	}
 
 	bool equalsByte(byte number) {
-		return ((!this->valueNull) && (this->value.asByte == number));
+		return (type == BYTE && !this->valueNull && (this->value.asByte == number));
 	}
 
 	const char* c_str() {
+		if (type != STRING) return "";
 		requestValue();
 		return value.string;
 	}
@@ -356,14 +412,14 @@ public:
 		if (type != STRING) {
 			return;
 		}
-		bool changed = ((this->valueNull) || (strcmp(value.string, newValue) != 0));
+		// Compare only the bytes the property can retain. An overlong but
+		// unchanged value must not re-trigger autosaves and device commands.
+		bool changed = (this->valueNull != (newValue == nullptr)) ||
+			(newValue && strncmp(value.string, newValue, length) != 0);
 		if (changed) {
 			if (newValue != nullptr) {
-				int l = strlen(newValue);
-				if (l > length) {
-					l = length;
-				}
-				strncpy(value.string, newValue, l);
+				const size_t l = strnlen(newValue, length);
+				memmove(value.string, newValue, l);
 				value.string[l] = '\0';
 				this->valueNull = false;
 			} else {
@@ -406,9 +462,12 @@ public:
 		case BOOLEAN:
 			return String( (getBoolean() ? STRPROP_TRUE : STRPROP_FALSE));
 			break;
-		case DOUBLE:
-			return String(getDouble());
-			break;
+		case DOUBLE: {
+            const double number = getDouble();
+            char text[32];
+            const char* special = WJsonEncoding::exceptionalDouble(number, text);
+            return special ? String(special) : String(number);
+        }
 		case INTEGER:
 			return String(getInteger());
 			break;
@@ -426,19 +485,30 @@ public:
 			break;
 		}
 		return String("");
-
 	}
 
+    const char* mqttValue(String& formatted) {
+        // Getters may refresh the property on demand. Check availability afterwards.
+        if (getType() == STRING) {
+            const char* text = c_str();
+            return isNull() ? nullptr : text;
+        }
+        formatted = toString();
+        return isNull() || !formatted.length() ? nullptr : formatted.c_str();
+    }
+
 	virtual void toJsonValue(WJson* json, bool onlyValue=false) {
-		requestValue();
 		const char* memberName = (onlyValue ? nullptr : getId());
 		switch (getType()) {
 		case BOOLEAN:
 			json->propertyBoolean(memberName, getBoolean());
 			break;
-		case DOUBLE:
-			json->propertyDouble(memberName, getDouble());
+		case DOUBLE: {
+            const double reading = getDouble();
+            if (isNull()) json->propertyNull(memberName);
+            else json->propertyDouble(memberName, reading);
 			break;
+        }
 		case INTEGER:
 			json->propertyInteger(memberName, getInteger());
 			break;
@@ -451,14 +521,21 @@ public:
 		case BYTE:
 			json->propertyByte(memberName, getByte());
 			break;
-		case STRING:
-			json->propertyString(memberName, c_str());
+		case STRING: {
+            const char* text = c_str();
+            if (isNull()) json->propertyNull(memberName);
+            else json->propertyString(memberName, text);
 			break;
+        }
 		}
 	}
 
 	virtual void toJsonStructure(WJson* json, const char* memberName, const char* deviceHRef) {
-		json->beginObject(memberName);
+        writeJsonStructure(json, WJsonName(memberName), deviceHRef);
+    }
+
+    void writeJsonStructure(WJson* json, WJsonName memberName, const char* deviceHRef) {
+		json->beginObject(memberName.value);
 		//title
 		if (this->getTitle() && strlen(this->getTitle())) {
 			json->propertyString(STRPROP_TITLE, getTitle());
@@ -543,6 +620,8 @@ public:
 		}
 	}
 
+    const WConstStringProperty* enumValues() const { return firstEnum; }
+
 	bool hasEnum() {
 		return (firstEnum != nullptr);
 	}
@@ -578,12 +657,14 @@ protected:
 	const char* atType;
 
 	void initialize(const char* id, const char* title, WPropertyType type, byte length) {
+        initializeFields(id, WTextTitle(title), type, length);
+    }
+
+    void initializeFields(const char* id, WTextTitle title, WPropertyType type, byte length) {
 		this->id = id;
-		this->title = title;
+		this->title = title.value;
 		this->type = type;
 		this->visibility = ALL;
-		this->supportingWebthing = true;
-		this->supportingMqtt = true;
 		this->mqttSendChangedValues = false;
 		this->valueNull = true;
 		this->changed = true;
@@ -640,13 +721,6 @@ protected:
 private:
 	const char* id;
 	const char* title;
-	WPropertyType type;
-	WPropertyVisibility visibility;
-	bool supportingMqtt;
-	bool mqttSendChangedValues;
-	bool supportingWebthing;
-	byte length;
-	bool readOnly;
 	const char* unit;
 	double multipleOf;
 	TOnPropertyChange onChange;
@@ -654,17 +728,28 @@ private:
 	TOnPropertyChange deviceNotification;
 	TOnPropertyChange settingsNotification;
 	WPropertyValue value = {false};
+	WConstStringProperty* firstEnum = nullptr;
+
+	// Keep byte-sized metadata together to avoid alignment holes on the ESP8266.
+	WPropertyType type;
+	WPropertyVisibility visibility;
+	byte length;
+	bool mqttSendChangedValues;
+	bool readOnly;
 	bool valueNull;
 	bool changed;
 	bool requested;
 	bool valueRequesting;
 	bool suppressOnChange;
 	bool notifying;
-
-	WConstStringProperty* firstEnum = nullptr;
+#ifndef MINIMAL
+    bool mqttReplyPending = false;
+#endif
 
 	void notify() {
-		if (!valueRequesting) {
+		// Linked properties can update each other. Let the outer notification
+		// deliver the final value once instead of recursively entering callbacks.
+		if (!valueRequesting && !notifying) {
 			notifying = true;
 			if (onChange  && !suppressOnChange) {
 				onChange(this);
@@ -687,13 +772,30 @@ private:
 
 
 	void requestValue() {
-		if ((!notifying) && (onValueRequest)) {
+		if (!notifying && !valueRequesting && onValueRequest) {
 			valueRequesting = true;
 			onValueRequest(this);
 			valueRequesting = false;
 		}
 	}
 
+};
+
+// One per request, never stored on a device. Dependent writes (e.g. a
+// setpoint after leaving ECO) can be postponed until the other setters ran.
+struct WWritePlan {
+    WProperty* last = nullptr;
+    uint16_t flags = 0;
+    bool ready = true;
+};
+
+struct WWritePolicy {
+    virtual bool planWrite(WProperty* property, const char*, WWritePlan&) {
+        return !property->isReadOnly();
+    }
+
+protected:
+    ~WWritePolicy() = default;
 };
 
 #endif
