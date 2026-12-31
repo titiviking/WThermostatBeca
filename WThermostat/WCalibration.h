@@ -33,6 +33,7 @@ struct WCalibration {
     static uint32_t encode(int steps, double scale) {
         return steps ? Tag | static_cast<uint32_t>(lround(steps * 10 / scale) + 128) : UINT32_MAX;
     }
+    // Same order as encode(). NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
     static int decode(uint32_t stored, double scale) {
         if ((stored & 0xFFFFFF00UL) != Tag) return 0;
         const int tenths = static_cast<int>(stored & 0xFFU) - 128;

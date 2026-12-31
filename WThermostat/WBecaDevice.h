@@ -1887,8 +1887,8 @@ protected:
             // Needs the panel's current program, and no write still in flight.
             // A web request can arrive while a panel frame logs over MQTT.
             // Setpoint writes are suppressed until that frame is finished.
-            if (!controllerReady() || !receivedSchedules() || writes.pending() || receivingDataFromMcu) error = 503;
-            else if (!network->getSettings()->beginUpdate()) error = 503;
+            if (!controllerReady() || !receivedSchedules() || writes.pending() || receivingDataFromMcu ||
+                !network->getSettings()->beginUpdate()) error = 503;
             else {
                 storedCalibration->setUnsignedLong(WCalibration::encode(steps, getTemperatureFactor()));
                 if (!network->getSettings()->endUpdate()) error = 500;
